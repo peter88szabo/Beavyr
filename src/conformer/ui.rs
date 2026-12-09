@@ -156,6 +156,8 @@ fn panel_body(
         });
     });
 
+    frozen_bond_section(ui, run, mol);
+
     // --- Run ----------------------------------------------------------------------------------
     //
     // An external engine needs the xTB executable. Resolved here rather than inside the search, so
@@ -231,6 +233,152 @@ fn panel_body(
     trail_section(ui, run, mol);
 
     results_window::reopen_button(ui, run);
+}
+
+/// Bonds whose torsion is not sampled, so that a C=C keeps the configuration it was drawn with.
+///
+/// Torsion perception reads geometry only, so a double bond looks like any other rotatable bond and
+/// an E alkene or enol can come back Z. The bonds that look double and are still being sampled are
+/// offered for one-click freezing, and named above the fold so the risk is visible even when the
+/// section is closed.
+fn frozen_bond_section(ui: &mut egui::Ui, run: &mut ConformerRun, mol: &Molecule) {
+    let busy = run.is_running() || run.is_trailing();
+    let same = |[p, q]: [usize; 2], a: usize, b: usize| (p, q) == (a, b) || (p, q) == (b, a);
+    let suggestions: Vec<(usize, usize, f32)> = super::likely_double_bonds(mol)
+        .into_iter()
+        .filter(|&(a, b, _)| !run.settings.frozen_bonds.iter().any(|&f| same(f, a, b)))
+        .collect();
+    let name = |atom: usize| match mol.atoms.get(atom) {
+        Some(symbol) => format!("{symbol}{}", atom + 1),
+        None => format!("#{}", atom + 1),
+    };
+    let length = |a: usize, b: usize| match (mol.pos.get(a), mol.pos.get(b)) {
+        (Some(p), Some(q)) => format!(" ({:.2} Å)", (*p - *q).length()),
+        _ => String::new(),
+    };
+
+    let mut add: Option<[usize; 2]> = None;
+    let mut remove: Option<usize> = None;
+    ui.add_space(4.0);
+    egui::CollapsingHeader::new(format!(
+        "Frozen bonds ({})",
+        run.settings.frozen_bonds.len()
+    ))
+    .id_salt("conformer_frozen_bonds")
+    .default_open(false)
+    .show(ui, |ui| {
+        ui.label(
+            egui::RichText::new(
+                "The search finds rotatable bonds from the geometry alone -- a structure file \
+                 carries no bond orders -- so a C=C is turned like a single bond and an E alkene \
+                 or enol can come back Z. A frozen bond's torsion is not sampled; every other \
+                 rotor still is.",
+            )
+            .small()
+            .weak(),
+        );
+
+        // Entry by atom number, as for the active bonds.
+        let count = mol.atoms.len();
+        ui.horizontal(|ui| {
+            ui.label("Atom");
+            ui.add_enabled(
+                !busy,
+                egui::DragValue::new(&mut run.pending_frozen.0).range(1..=count.max(1)),
+            );
+            ui.label("to");
+            ui.add_enabled(
+                !busy,
+                egui::DragValue::new(&mut run.pending_frozen.1).range(1..=count.max(1)),
+            );
+            let (a, b) = run.pending_frozen;
+            let in_range = a != b && a >= 1 && b >= 1 && a <= count && b <= count;
+            // Only a bond has a torsion to freeze; say so before it is added, not at search time.
+            let bonded = in_range
+                && mol
+                    .bonds
+                    .iter()
+                    .any(|&(p, q, _)| same([p, q], a - 1, b - 1));
+            if in_range {
+                let text = if bonded {
+                    format!("{} - {}{}", name(a - 1), name(b - 1), length(a - 1, b - 1))
+                } else {
+                    format!("{} and {} are not bonded", name(a - 1), name(b - 1))
+                };
+                ui.label(egui::RichText::new(text).small());
+            }
+            if ui
+                .add_enabled(bonded && !busy, egui::Button::new("Freeze"))
+                .clicked_once()
+            {
+                add = Some([a - 1, b - 1]);
+            }
+        });
+
+        for (index, &[a, b]) in run.settings.frozen_bonds.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(format!("{} - {}{}", name(a), name(b), length(a, b)))
+                        .small(),
+                );
+                if ui
+                    .add_enabled(!busy, egui::Button::new(egui::RichText::new("Remove").small()))
+                    .clicked_once()
+                {
+                    remove = Some(index);
+                }
+            });
+        }
+
+        if !suggestions.is_empty() {
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new("Short enough to be double, and sampled:").small());
+            for &(a, b, bond_length) in &suggestions {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} - {} ({bond_length:.2} Å)",
+                            name(a),
+                            name(b)
+                        ))
+                        .small(),
+                    );
+                    if ui
+                        .add_enabled(
+                            !busy,
+                            egui::Button::new(egui::RichText::new("Freeze").small()),
+                        )
+                        .clicked_once()
+                    {
+                        add = Some([a, b]);
+                    }
+                });
+            }
+        }
+    });
+    if !suggestions.is_empty() {
+        let names: Vec<String> = suggestions
+            .iter()
+            .map(|&(a, b, _)| format!("{}-{}", name(a), name(b)))
+            .collect();
+        ui.label(
+            egui::RichText::new(format!(
+                "Looks double and will be sampled: {}. Freeze to keep its configuration.",
+                names.join(", ")
+            ))
+            .small()
+            .weak(),
+        );
+    }
+
+    if let Some([a, b]) = add {
+        if !run.settings.frozen_bonds.iter().any(|&f| same(f, a, b)) {
+            run.settings.frozen_bonds.push([a, b]);
+        }
+    }
+    if let Some(index) = remove {
+        run.settings.frozen_bonds.remove(index);
+    }
 }
 
 /// The reference for the search algorithm, shown once a search has produced results.
@@ -897,11 +1045,13 @@ mod tests {
                     positions_angstrom: vec![0.0, 0.0, 0.0, 1.1, 0.0, 0.0],
                     relative_energy_kcal: 0.0,
                     population_fraction: 0.8,
+                    energy_hartree: None,
                 },
                 Conformer {
                     positions_angstrom: vec![0.0, 0.0, 0.0, 0.0, 1.1, 0.0],
                     relative_energy_kcal: 0.9,
                     population_fraction: 0.2,
+                    energy_hartree: None,
                 },
             ],
             rotors: 1,
@@ -909,6 +1059,7 @@ mod tests {
             generations: 4,
             structures_tried: 40,
             local_optimizations: 30,
+            topology_changes: 0,
             termination: "Converged".into(),
             elapsed: Duration::from_millis(1500),
             workers: 4,

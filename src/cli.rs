@@ -226,8 +226,11 @@ Files are recognised by their extension:
 
 Several files may be given at once and each is loaded into its own tool. Where
 more than one carries a geometry, the last one named is the structure left on
-screen."
-        .to_string()
+screen.
+"
+    .to_string()
+        + "\n"
+        + &crate::headless::help_lines()
 }
 
 /// What happened while loading the command line, for the user to read.

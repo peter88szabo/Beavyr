@@ -118,6 +118,10 @@ pub fn print_conformer_search_result(result: &ConformerSearchResult) {
         "Duplicate minima:       {}",
         result.statistics.duplicate_minima
     );
+    println!(
+        "Bonding changed:        {} (reaction products, rejected)",
+        result.statistics.rejected_topology
+    );
     if let Some(best) = best {
         println!("------------------------------------------------------");
         println!("Lowest conformer energy: {:>20.12} Eh", best.energy_hartree);

@@ -15,7 +15,7 @@ use super::geometry::{
 use super::options::{ConformerSearchOptions, SelectionMode};
 use super::output::{print_generation, print_search_header};
 use super::rmsd::{heavy_atom_indices, unique_against_blacklist};
-use super::topology::{discover_torsions, PreparedTorsion, TorsionKind};
+use super::topology::{discover_torsions, PreparedTorsion, TopologyGuard, TorsionKind};
 
 #[derive(Debug, Clone)]
 pub struct Conformer {
@@ -34,6 +34,9 @@ pub struct ConformerSearchStatistics {
     pub rejected_insensible: usize,
     pub rejected_blacklisted: usize,
     pub duplicate_minima: usize,
+    /// Optimised structures thrown away because their bonding changed: reaction products, not
+    /// conformers. See [`super::topology::TopologyGuard`].
+    pub rejected_topology: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -311,6 +314,7 @@ pub(super) fn mutated_candidate(
 fn locally_optimize<O: Objective>(
     objective: &mut O,
     connectivity: &ConnectivityModel,
+    guard: &TopologyGuard,
     torsions: &[PreparedTorsion],
     starting_coordinates: Vec<f64>,
     generation: usize,
@@ -340,6 +344,10 @@ fn locally_optimize<O: Objective>(
     blacklist.push(result.x.clone());
     if !result.converged {
         statistics.nonconverged_optimizations += 1;
+        return Ok(None);
+    }
+    if !guard.keeps(&result.x) {
+        statistics.rejected_topology += 1;
         return Ok(None);
     }
     if !is_distinct_minimum {
@@ -428,6 +436,12 @@ pub fn genetic_conformer_search<O: Objective>(
         options.exclude_methyl_rotors,
         &options.constraints,
     )?;
+    let guard = TopologyGuard::new(
+        &template_coordinates_bohr,
+        &connectivity,
+        &options.constraints,
+        options.preserve_topology,
+    )?;
     let rmsd_atoms = heavy_atom_indices(elements);
     let mut rng = match options.random_seed {
         Some(seed) => StdRng::seed_from_u64(seed),
@@ -480,6 +494,7 @@ pub fn genetic_conformer_search<O: Objective>(
         if let Some(conformer) = locally_optimize(
             objective,
             &connectivity,
+            &guard,
             &torsions,
             coordinates,
             0,
@@ -548,6 +563,7 @@ pub fn genetic_conformer_search<O: Objective>(
             if let Some(conformer) = locally_optimize(
                 objective,
                 &connectivity,
+                &guard,
                 &torsions,
                 coordinates,
                 generation,

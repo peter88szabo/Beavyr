@@ -27,7 +27,7 @@ pub mod tstrail;
 pub mod ui;
 pub(crate) mod preparation;
 mod search;
-pub use search::search;
+pub use search::{likely_double_bonds, search};
 mod error;
 pub use error::ConformerError;
 
@@ -257,6 +257,15 @@ pub struct ConformerSettings {
     /// optimiser and no degree of freedom the constraints already hold is sampled -- see
     /// [`constraints`].
     pub constraints: Vec<constraints::Constraint>,
+    /// Bonds whose torsion is not sampled, as zero-based atom pairs.
+    ///
+    /// Torsion perception is geometric -- an XYZ file carries no bond orders -- so a C=C double
+    /// bond looks like any other rotatable bond and its configuration gets sampled: a search
+    /// started from an E alkene or enol comes back with Z conformers in it too. Listing the bond
+    /// here keeps its configuration as given while every other rotor is still searched. Unlike a
+    /// dihedral constraint, nothing is held during the relaxation, so the cheap unconstrained
+    /// optimiser still runs. Empty, the default, samples everything perception finds.
+    pub frozen_bonds: Vec<[usize; 2]>,
 }
 
 impl Default for ConformerSettings {
@@ -277,6 +286,7 @@ impl Default for ConformerSettings {
             charge: 0,
             multiplicity: 1,
             constraints: Vec::new(),
+            frozen_bonds: Vec::new(),
         }
     }
 }
@@ -291,6 +301,13 @@ pub struct Conformer {
     /// Fraction of molecules expected in this conformer at 298.15 K, from the relative energies
     /// alone. Ignores vibrational entropy and any symmetry factor, so it is indicative only.
     pub population_fraction: f64,
+    /// Absolute energy on the surface that ranked this conformer, in Hartree.
+    ///
+    /// `None` where no such number is honest: a DREIDING energy is a force-field value with no
+    /// absolute meaning, and conformers left unrefined after an xTB re-rank carry a DREIDING
+    /// energy that cannot be put next to the GFN2 ones. Kept so the command-line tools can print
+    /// an energy that can be compared across separate runs on the same level.
+    pub energy_hartree: Option<f64>,
 }
 
 /// A finished search.
@@ -304,6 +321,10 @@ pub struct ConformerOutcome {
     pub generations: usize,
     pub structures_tried: usize,
     pub local_optimizations: usize,
+    /// Optimised structures rejected because their bonding changed -- the energy surface let
+    /// them react (a radical closing a ring, a proton moving) -- so they are products, not
+    /// conformers. Worth reporting: a large count means the input sits near a reaction.
+    pub topology_changes: usize,
     pub termination: String,
     pub elapsed: Duration,
     /// How many structures were optimised at once.
@@ -400,12 +421,15 @@ fn single_conformer(
             positions_angstrom: relaxed,
             relative_energy_kcal: 0.0,
             population_fraction: 1.0,
+            // DREIDING: a force-field energy, not an absolute one.
+            energy_hartree: None,
         }],
         rotors,
         rings,
         generations: 0,
         structures_tried: 0,
         local_optimizations: 1,
+        topology_changes: 0,
         termination: "only one distinct minimum".into(),
         elapsed,
         workers,
@@ -503,6 +527,8 @@ const D3_RADIUS_SCALE: f64 = 4.0 / 3.0;
 /// that a search missed something.
 const FIXED_SEED: u64 = 0x_C0FF_EE_15_600D;
 
+/// `absolute_energies` says whether the search's energies mean anything on their own -- true for
+/// xTB and TASI, false for DREIDING, whose energy is a force-field value with no absolute meaning.
 fn assemble(
     result: ConformerSearchResult,
     atoms: Vec<String>,
@@ -510,6 +536,7 @@ fn assemble(
     workers: usize,
     local_optimizer: LocalOptimizer,
     rings: usize,
+    absolute_energies: bool,
 ) -> ConformerOutcome {
     let lowest = result
         .conformers
@@ -537,6 +564,7 @@ fn assemble(
                 .collect(),
             relative_energy_kcal,
             population_fraction,
+            energy_hartree: absolute_energies.then_some(c.energy_hartree),
         })
         .collect();
 
@@ -547,6 +575,7 @@ fn assemble(
         generations: result.generations,
         structures_tried: result.statistics.attempted_structures,
         local_optimizations: result.statistics.local_optimizations,
+        topology_changes: result.statistics.rejected_topology,
         termination: format!("{:?}", result.termination),
         elapsed,
         workers,
@@ -597,6 +626,8 @@ pub struct ConformerRun {
     pub trail: tstrail::TrailSettings,
     /// The atom pair being entered as an active bond, one-based as the user sees them.
     pub pending_active: (usize, usize),
+    /// The pair being entered in the frozen-bond editor, one-based like `pending_active`.
+    pub pending_frozen: (usize, usize),
     pub trail_outcome: Option<tstrail::TrailOutcome>,
     pub trail_error: Option<String>,
     started_trail: Option<Instant>,
@@ -626,6 +657,7 @@ impl Default for ConformerRun {
             trail: tstrail::TrailSettings::default(),
             // One-based, and a pair rather than (0, 0) which names no atom.
             pending_active: (1, 2),
+            pending_frozen: (1, 2),
             trail_outcome: None,
             trail_error: None,
             started_trail: None,
@@ -1980,5 +2012,79 @@ mod tests {
         // But bounded, and never zero even for a nominally rotor-free call.
         assert!(Thoroughness::Thorough.budget(1000).0 <= 150);
         assert!(Thoroughness::Quick.budget(0).0 >= 12);
+    }
+
+    /// (E)-pent-2-ene, C2 and C3 first: the C=C is the bond to freeze, C3-C4 the rotor to sample.
+    const E_PENTENE: &str = "15\n(E)-pent-2-ene: C2, C3, C1, C4, C5, then H\n\
+C    0.00000    0.00000    0.00000\n\
+C    1.34000    0.00000    0.00000\n\
+C   -0.86036    1.22873    0.00000\n\
+C    2.20036   -1.22873    0.00000\n\
+C    3.11013   -1.29139   -1.22854\n\
+H   -0.51172   -0.96241   -0.00000\n\
+H    1.85172    0.96241   -0.00000\n\
+H   -0.23517    2.12160    0.00000\n\
+H   -1.49371    1.24036   -0.88704\n\
+H   -1.49371    1.24036    0.88704\n\
+H    2.82989   -1.23211    0.88982\n\
+H    1.56740   -2.11611    0.00000\n\
+H    3.71937   -2.19463   -1.19559\n\
+H    3.76729   -0.42205   -1.25051\n\
+H    2.50875   -1.30329   -2.13755\n";
+
+    #[test]
+    fn a_frozen_double_bond_keeps_its_configuration() {
+        let pentene = molecule(E_PENTENE);
+        let outcome = search(
+            &pentene,
+            ConformerSettings {
+                frozen_bonds: vec![[0, 1]],
+                ..test_settings()
+            },
+        )
+        .expect("pentene is searchable with its C=C frozen");
+        assert_eq!(outcome.rotors, 1, "only C3-C4 should be left to sample");
+        for conformer in &outcome.conformers {
+            let dihedral = constraints::measure_dihedral(&conformer.positions_angstrom, 2, 0, 1, 3)
+                .to_degrees();
+            assert!(dihedral.abs() > 150.0, "C1-C2=C3-C4 came back {dihedral:.1} degrees: not E");
+        }
+    }
+
+    #[test]
+    fn freezing_a_pair_that_is_not_a_sampled_bond_is_refused() {
+        let pentene = molecule(E_PENTENE);
+        let error = search(
+            &pentene,
+            ConformerSettings {
+                frozen_bonds: vec![[0, 4]],
+                ..test_settings()
+            },
+        )
+        .expect_err("C2 and C5 are not bonded");
+        assert!(error.to_string().contains("nothing to freeze"), "{error}");
+    }
+
+    #[test]
+    fn only_the_double_bond_is_offered_for_freezing() {
+        let pentene = molecule(E_PENTENE);
+        let offered: Vec<[usize; 2]> = likely_double_bonds(&pentene)
+            .into_iter()
+            .map(|(a, b, _)| [a.min(b), a.max(b)])
+            .collect();
+        assert_eq!(offered, vec![[0, 1]]);
+    }
+
+    #[test]
+    fn frozen_bonds_follow_their_atoms_when_dummies_are_removed() {
+        let mut run = ConformerRun::default();
+        run.settings.frozen_bonds = vec![[0, 2], [2, 3]];
+        // Atom 1 is removed, so atoms 2 and 3 move down one place.
+        preparation::remap_display_settings(&mut run, &[Some(0), None, Some(1), Some(2)]);
+        assert_eq!(run.settings.frozen_bonds, vec![[0, 1], [1, 2]]);
+        // A bond on a removed atom is dropped; the others stay.
+        run.settings.frozen_bonds = vec![[0, 1], [1, 2]];
+        preparation::remap_display_settings(&mut run, &[Some(0), Some(1), None]);
+        assert_eq!(run.settings.frozen_bonds, vec![[0, 1]]);
     }
 }

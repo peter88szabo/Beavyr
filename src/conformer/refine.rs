@@ -390,6 +390,7 @@ pub fn refine_with_xtb(
                     * crate::forcefield::dreiding::objective::HARTREE_TO_KCAL,
                 // Filled in below, once the whole set is known.
                 population_fraction: 0.0,
+                energy_hartree: Some(energy),
             }
         })
         .collect();
@@ -406,6 +407,8 @@ pub fn refine_with_xtb(
             positions_angstrom: c.positions_angstrom.clone(),
             relative_energy_kcal: c.relative_energy_kcal + tail_offset,
             population_fraction: 0.0,
+            // Still the search's energy, not GFN2: not comparable with the refined set.
+            energy_hartree: None,
         })
         .collect();
 
@@ -543,6 +546,7 @@ mod tests {
             generations: 0,
             structures_tried: 0,
             local_optimizations: 0,
+            topology_changes: 0,
             termination: String::new(),
             elapsed: std::time::Duration::ZERO,
             workers: 1,

@@ -23,10 +23,13 @@ use std::time::Instant;
 use anyhow::Result;
 
 use crate::optimizer::constrained::{
-    optimize_constrained_internals, ConstrainedOptimizationOptions, ConstraintTarget,
+    optimize_constrained_with_internals, ConstrainedOptimizationOptions, ConstraintCoordinate,
+    ConstraintTarget,
 };
 use crate::optimizer::geom_opt::{geom_opt_internal_bfgs, GeomOptOptions, GeomOptResult};
-use crate::optimizer::internal_coords::ConnectivityModel;
+use crate::optimizer::internal_coords::{
+    analyze_structure, internal_coords_from_bonds, ConnectivityModel, InternalCoords,
+};
 use crate::optimizer::minimum_cartesian::{
     minimize_cartesian, CartesianMinimumMethod, CartesianMinimumOptions,
 };
@@ -135,6 +138,35 @@ fn dispatch<O: Objective>(
     }
 }
 
+/// The internal coordinates to optimise in, with every held pair among them.
+///
+/// The constrained optimiser can hold only a coordinate it has, and bond perception decides which
+/// pairs those are. A transition state's forming bond -- exactly what a transition-state conformer
+/// search holds -- is usually too long to be perceived: at 1.9-2.1 Å a C...O pair is a partial bond.
+/// So each held pair is added as a bond before the coordinates are built, as the relaxed scan
+/// does; the angles and dihedrals through it follow.
+fn internals_holding(
+    coordinates: &[f64],
+    connectivity: &ConnectivityModel,
+    constraints: &[ConstraintTarget],
+) -> Result<InternalCoords> {
+    let mut bonds = analyze_structure(coordinates, connectivity)?.bonds;
+    for constraint in constraints {
+        let atoms: &[usize] = match &constraint.coordinate {
+            ConstraintCoordinate::Bond(a) => a,
+            ConstraintCoordinate::Angle(a) => a,
+            ConstraintCoordinate::Dihedral(a) => a,
+        };
+        for pair in atoms.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if !bonds.iter().any(|&[p, q]| (p, q) == (a, b) || (p, q) == (b, a)) {
+                bonds.push([a, b]);
+            }
+        }
+    }
+    internal_coords_from_bonds(connectivity.rcov_disp.len(), &bonds)
+}
+
 /// The constrained route, presented as a [`GeomOptResult`] like the others.
 fn constrained<O: Objective>(
     coordinates: Vec<f64>,
@@ -144,10 +176,11 @@ fn constrained<O: Objective>(
     constraints: &[ConstraintTarget],
 ) -> Result<GeomOptResult> {
     let ndim = coordinates.len();
-    let result = optimize_constrained_internals(
+    let internals = internals_holding(&coordinates, &connectivity, constraints)?;
+    let result = optimize_constrained_with_internals(
         objective,
         coordinates,
-        &connectivity,
+        internals,
         constraints.to_vec(),
         ConstrainedOptimizationOptions {
             max_cycles: options.max_cycles,
@@ -310,5 +343,25 @@ mod tests {
         }
         // Behemoth's behaviour is the default, so importing the search changes nothing by itself.
         assert_eq!(LocalOptimizer::default(), LocalOptimizer::RedundantInternal);
+    }
+
+
+    /// A forming bond is too long to be perceived, but the optimiser must still be able to hold it.
+    #[test]
+    fn a_held_pair_that_is_not_bonded_becomes_a_coordinate() {
+        // Four atoms in a chain; atoms 1 and 4 are 4.5 bohr apart, far from bonded.
+        let x = vec![0.0, 0.0, 0.0, 2.5, 0.0, 0.0, 3.5, 2.0, 0.0, 4.5, 2.0, 2.0];
+        let model = ConnectivityModel {
+            rcov_disp: vec![1.3; 4],
+            kcn: 7.5,
+            facmin: 0.45,
+        };
+        let perceived = analyze_structure(&x, &model).unwrap();
+        assert!(!perceived.bonds.iter().any(|&b| b == [0, 3] || b == [3, 0]));
+
+        let held = [ConstraintTarget::bond_bohr([0, 3], 4.5)];
+        let internals = internals_holding(&x, &model, &held).unwrap();
+        assert!(internals.bonds.iter().any(|&b| b == [0, 3] || b == [3, 0]));
+        assert_eq!(internals.nbonds(), perceived.nbonds() + 1);
     }
 }

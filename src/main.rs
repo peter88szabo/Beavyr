@@ -16,6 +16,7 @@ mod events;
 mod export_image;
 mod forcefield;
 mod hbonds;
+mod headless;
 mod measurements;
 mod molecule;
 mod molecule_builder;
@@ -89,6 +90,13 @@ use molecule_builder::builder_ui::{
 };
 
 fn main() {
+    // A command-line task (`beavyr confsearch ...`) runs here and exits, before Bevy is built, so
+    // it needs no window and no display. Anything that is not a task falls through unchanged.
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = headless::dispatch(&argv) {
+        std::process::exit(code);
+    }
+
     // `--help` is answered before Bevy is built. Handling it in a `Startup`
     // system, as this first did, means the window is already on screen by the
     // time the text prints -- the user asked a question and got a flash of an

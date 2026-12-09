@@ -39,6 +39,83 @@ fn constraint_atoms(constraint: &ConstraintTarget) -> Vec<usize> {
     }
 }
 
+/// The bonding a conformer search must not change.
+///
+/// A conformer is the same molecule in another shape. A local optimisation on a method that can
+/// break bonds -- any xTB level -- can instead slide into a different molecule: a peroxy radical
+/// closes onto a nearby C=C, a proton hops along a hydrogen bond. Those structures are minima,
+/// but of a reaction product, and ranking them among the conformers is wrong twice over: they are
+/// not conformers, and they are usually far lower in energy, so they push the real ones out of
+/// the energy window. They are rejected, as CREST does.
+///
+/// Pairs inside a constraint are not compared. A transition-state search holds its forming bond
+/// near the length at which bond perception tips over, and whether that pair counts as bonded
+/// says nothing about whether the molecule changed -- the constraint already holds it.
+#[derive(Debug, Clone)]
+pub struct TopologyGuard {
+    connectivity: ConnectivityModel,
+    /// `None` when the check is off: every structure is kept.
+    reference: Option<HashSet<[usize; 2]>>,
+    ignored: HashSet<[usize; 2]>,
+}
+
+fn ordered_pair(a: usize, b: usize) -> [usize; 2] {
+    if a < b {
+        [a, b]
+    } else {
+        [b, a]
+    }
+}
+
+impl TopologyGuard {
+    pub fn new(
+        template_bohr: &[f64],
+        connectivity: &ConnectivityModel,
+        constraints: &[ConstraintTarget],
+        enabled: bool,
+    ) -> Result<Self> {
+        let ignored: HashSet<[usize; 2]> = constraints
+            .iter()
+            .flat_map(|c| {
+                let atoms = constraint_atoms(c);
+                atoms
+                    .windows(2)
+                    .map(|w| ordered_pair(w[0], w[1]))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let mut guard = Self {
+            connectivity: connectivity.clone(),
+            reference: None,
+            ignored,
+        };
+        if enabled {
+            guard.reference = Some(guard.bonds(template_bohr)?);
+        }
+        Ok(guard)
+    }
+
+    fn bonds(&self, coordinates_bohr: &[f64]) -> Result<HashSet<[usize; 2]>> {
+        Ok(analyze_structure(coordinates_bohr, &self.connectivity)?
+            .bonds
+            .into_iter()
+            .map(|[a, b]| ordered_pair(a, b))
+            .filter(|pair| !self.ignored.contains(pair))
+            .collect())
+    }
+
+    /// Whether `coordinates_bohr` has the template's bonds, no more and no fewer.
+    pub fn keeps(&self, coordinates_bohr: &[f64]) -> bool {
+        match &self.reference {
+            None => true,
+            Some(reference) => self
+                .bonds(coordinates_bohr)
+                .map(|bonds| &bonds == reference)
+                .unwrap_or(false),
+        }
+    }
+}
+
 /// A rigid branch rotation preserves coordinates entirely on either side of
 /// its axis. Only constraints spanning both off-axis branches can oppose it.
 /// In particular, fixing the axis bond's length does not fix its torsion.

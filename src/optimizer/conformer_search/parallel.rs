@@ -19,7 +19,7 @@ use super::geometry::{coordinates_from_genome, genome_from_coordinates, sensible
 use super::options::ConformerSearchOptions;
 use super::output::{print_generation, print_search_header};
 use super::rmsd::{heavy_atom_indices, unique_against_blacklist};
-use super::topology::{discover_torsions, PreparedTorsion};
+use super::topology::{discover_torsions, PreparedTorsion, TopologyGuard};
 
 struct LocalOutcome {
     result: GeomOptResult,
@@ -102,6 +102,7 @@ where
 
 fn accept_outcomes(
     outcomes: Vec<LocalOutcome>,
+    guard: &TopologyGuard,
     torsions: &[PreparedTorsion],
     optimized_blacklist: &mut Vec<Vec<f64>>,
     blacklist: &mut Vec<Vec<f64>>,
@@ -115,6 +116,10 @@ fn accept_outcomes(
         blacklist.push(result.x.clone());
         if !result.converged {
             statistics.nonconverged_optimizations += 1;
+            continue;
+        }
+        if !guard.keeps(&result.x) {
+            statistics.rejected_topology += 1;
             continue;
         }
         if !unique_against_blacklist(
@@ -170,6 +175,12 @@ where
         &options.cis_trans_dihedrals,
         options.exclude_methyl_rotors,
         &options.constraints,
+    )?;
+    let guard = TopologyGuard::new(
+        &template_coordinates_bohr,
+        &connectivity,
+        &options.constraints,
+        options.preserve_topology,
     )?;
     let rmsd_atoms = heavy_atom_indices(elements);
     let mut rng = match options.random_seed {
@@ -236,6 +247,7 @@ where
         let outcomes = optimize_batch::<O, F>(starts, &connectivity, &options, &objective_factory)?;
         for conformer in accept_outcomes(
             outcomes,
+            &guard,
             &torsions,
             &mut optimized_blacklist,
             &mut blacklist,
@@ -328,6 +340,7 @@ where
         let outcomes = optimize_batch::<O, F>(starts, &connectivity, &options, &objective_factory)?;
         for conformer in accept_outcomes(
             outcomes,
+            &guard,
             &torsions,
             &mut optimized_blacklist,
             &mut blacklist,

@@ -172,6 +172,9 @@ pub fn run(
     conformer_settings.constraints = super::preparation::remap_constraints(
         &conformer_settings.constraints, &mapping,
     ).map_err(anyhow::Error::msg)?;
+    conformer_settings.frozen_bonds =
+        super::preparation::remap_bonds(&conformer_settings.frozen_bonds, &mapping)
+            .map_err(anyhow::Error::msg)?;
     if settings.active.is_empty() {
         return Err(anyhow!(
             "no active bonds were given; TStrail needs to know which bonds are forming or breaking"

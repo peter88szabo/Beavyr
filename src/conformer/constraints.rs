@@ -137,7 +137,9 @@ impl Constraint {
 }
 
 /// Reads a bond length from a geometry, in bohr.
-#[cfg(test)]
+///
+/// Used by the headless `ts-confsearch` task as well as the tests, so a constraint typed on the
+/// command line takes its value by exactly the convention the optimiser holds it to.
 pub fn measure_bond(coords_bohr: &[f64], a: usize, b: usize) -> f64 {
     (0..3)
         .map(|k| (coords_bohr[3 * a + k] - coords_bohr[3 * b + k]).powi(2))
@@ -146,7 +148,6 @@ pub fn measure_bond(coords_bohr: &[f64], a: usize, b: usize) -> f64 {
 }
 
 /// Reads an angle from a geometry, in radians.
-#[cfg(test)]
 pub fn measure_angle(coords_bohr: &[f64], a: usize, b: usize, c: usize) -> f64 {
     let u: Vec<f64> = (0..3)
         .map(|k| coords_bohr[3 * a + k] - coords_bohr[3 * b + k])
@@ -164,7 +165,6 @@ pub fn measure_angle(coords_bohr: &[f64], a: usize, b: usize, c: usize) -> f64 {
 }
 
 /// Reads a dihedral from a geometry, in radians, signed.
-#[cfg(test)]
 pub fn measure_dihedral(coords_bohr: &[f64], a: usize, b: usize, c: usize, d: usize) -> f64 {
     let at = |i: usize| {
         [

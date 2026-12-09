@@ -75,6 +75,11 @@ pub struct ConformerSearchOptions {
     /// is sampled. When this is non-empty each candidate is relaxed by the constrained optimiser,
     /// and any degree of freedom that would fight a constraint is dropped from the search.
     pub constraints: Vec<ConstraintTarget>,
+    /// Reject optimised structures whose bonding differs from the template's.
+    ///
+    /// On by default: see [`super::topology::TopologyGuard`] for why a conformer search on an
+    /// energy that can break bonds needs it.
+    pub preserve_topology: bool,
     pub verbosity: u8,
 }
 
@@ -112,6 +117,7 @@ impl Default for ConformerSearchOptions {
             output_energy_window_hartree: 20.0 * KCAL_MOL_TO_HARTREE,
             local_optimizer: LocalOptimizer::default(),
             constraints: Vec::new(),
+            preserve_topology: true,
             local_optimization: GeomOptOptions {
                 verbosity: 0,
                 ..GeomOptOptions::default()

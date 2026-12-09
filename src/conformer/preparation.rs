@@ -9,6 +9,17 @@ fn atom(mapping: &[Option<usize>], index: usize) -> Result<usize, String> {
     })
 }
 
+/// Frozen bonds follow their atoms through dummy-atom removal, like constraints do.
+pub(crate) fn remap_bonds(
+    bonds: &[[usize; 2]],
+    mapping: &[Option<usize>],
+) -> Result<Vec<[usize; 2]>, String> {
+    bonds
+        .iter()
+        .map(|&[a, b]| Ok([atom(mapping, a)?, atom(mapping, b)?]))
+        .collect()
+}
+
 pub(crate) fn remap_constraints(
     constraints: &[Constraint],
     mapping: &[Option<usize>],
@@ -94,4 +105,13 @@ pub(crate) fn remap_display_settings(run: &mut ConformerRun, mapping: &[Option<u
             .map_or(1, |i| i + 1)
     };
     run.pending_active = (pending(run.pending_active.0), pending(run.pending_active.1));
+    run.pending_frozen = (pending(run.pending_frozen.0), pending(run.pending_frozen.1));
+    // A frozen bond on a removed atom has nothing left to freeze: drop it, keep the others.
+    run.settings.frozen_bonds = run
+        .settings
+        .frozen_bonds
+        .iter()
+        .filter_map(|bond| remap_bonds(std::slice::from_ref(bond), mapping).ok())
+        .flatten()
+        .collect();
 }
