@@ -262,3 +262,56 @@ fn peptide_project_preserves_residue_ids_charge_and_connectivity() {
     let orbitals=loaded.validate().unwrap();loaded.apply(&mut world,orbitals);
     let restored=world.resource::<Molecule>();assert_eq!(restored.topology,original.topology);assert_eq!(restored.bonds,original.bonds);assert_eq!(restored.pos,original.pos);
 }
+
+#[test]
+fn coordination_vacancies_keep_their_identities_and_radial_bonds_after_project_reload() {
+    use crate::molecule_builder::coordination;
+    let mut world = world();
+    let mut mol = Molecule::empty();
+    coordination::place(&mut mol, None, &Default::default()).unwrap();
+    mol.recompute_bonds(1.3, 3.0);
+    world.insert_resource(mol.clone());
+    let saved = Snapshot::capture(&world, Workspace::capture(&egui::Context::default())).unwrap();
+    let loaded: Snapshot = ron::from_str(&ron::ser::to_string(&saved).unwrap()).unwrap();
+    let orbitals = loaded.validate().unwrap();
+    world.insert_resource(Molecule::empty());
+    loaded.apply(&mut world, orbitals);
+    let restored = world.resource::<Molecule>();
+    assert_eq!(restored.topology, mol.topology);
+    assert_eq!(restored.bonds, mol.bonds);
+    assert_eq!(restored.pos, mol.pos);
+    assert!(!coordination::is_site(restored, 0));
+    assert!((1..=6).all(|i| coordination::is_site(restored, i)));
+}
+
+#[test]
+fn orca_modes_are_portable_and_loading_a_project_retires_the_previous_output() {
+    use crate::qchem_interfaces::{orca_output, xtb_freq};
+    let mut world = world();
+    let mut panel = XtbFreqPanelState::default();
+    let mut task = XtbFrequencyTask::default();
+    let mut output = orca_output::parse(include_str!("../../examples/TS_Gamma-3-6_ZZ-S_11.out")).unwrap();
+    let source = Path::new("not-on-this-computer.out");
+    assert!(xtb_freq::load_orca_modes(&mut output, source, &mut panel, &mut task).unwrap());
+    let g = output.geometry.unwrap();
+    let mut mol = Molecule::empty();
+    mol.atoms = g.atoms;
+    mol.pos = g.positions;
+    mol.recompute_bonds(1.3, 3.0);
+    world.insert_resource(mol);
+    world.insert_resource(panel);
+    world.insert_resource(task);
+    let saved = Snapshot::capture(&world, Workspace::capture(&egui::Context::default())).unwrap();
+    let loaded: Snapshot = ron::from_str(&ron::ser::to_string(&saved).unwrap()).unwrap();
+    let orbitals = loaded.validate().unwrap();
+    world.insert_resource(XtbFrequencyTask::default());
+    world.init_resource::<crate::orca_output_ui::Panel>();
+    world.resource_mut::<crate::orca_output_ui::Panel>().pending = Some(source.into());
+    loaded.apply(&mut world, orbitals);
+    assert!(world.resource::<crate::orca_output_ui::Panel>().pending.is_none());
+    let result = world.resource::<XtbFrequencyTask>().result.as_ref().unwrap();
+    assert_eq!(result.atoms, world.resource::<Molecule>().atoms);
+    assert_eq!(result.frequencies_cm1[0], -602.61);
+    assert!(result.is_animatable(0));
+    assert_eq!(result.ir_intensities_km_mol[7], 3.74);
+}

@@ -76,8 +76,8 @@ Description: Molecular viewer and quantum-chemistry front-end
  .
  It computes normal modes with Eckart projection, thermochemistry with
  Grimme's quasi-RRHO treatment, IR and UV-Vis spectra, and molecular-orbital
- and density isosurfaces. It reads XYZ, Molden, ORCA .hess and .engrad, and
- Gaussian frequency output, and can drive xTB and Behemoth directly.
+ and density isosurfaces. It reads XYZ, Molden, ORCA output, Hessians and
+ gradients, and Gaussian frequency output. It can drive xTB and Behemoth.
  .
  To remove it again: sudo apt remove beavyr
 EOF

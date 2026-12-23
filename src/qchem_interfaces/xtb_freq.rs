@@ -58,6 +58,10 @@ pub struct FrequencyResult {
     pub modes: Array2<f64>,
     pub frequencies_cm1: Vec<f64>,
     pub ir_intensities_km_mol: Vec<f64>,
+    /// Original zero-based ORCA mode numbers and whether an IR value was
+    /// printed. Sorting imaginary modes ahead of zeroes changes row numbers.
+    #[serde(default)]
+    reported_modes: Option<Vec<(usize, bool)>>,
     pub negative_indices: Vec<usize>,
     pub zero_indices: Vec<usize>,
     pub positive_indices: Vec<usize>,
@@ -150,6 +154,19 @@ pub(crate) struct FrequencyArchive {
 }
 
 impl XtbFrequencyTask {
+    /// The report can stay open while a different Hessian or a calculation
+    /// replaces the vibration panel, even for the same equilibrium geometry.
+    pub(crate) fn matches_orca_output(&self, output: &super::orca_output::Output) -> bool {
+        let (Some(HessianSource::Imported(data)), Some(result), Some(freq), Some(geometry)) =
+            (&self.last_raw, &self.result, &output.frequencies, &output.geometry)
+        else {
+            return false;
+        };
+        data.program == "ORCA"
+            && geometry.matches(&result.atoms, &result.coords_angstrom)
+            && data.frequencies_cm1.iter().copied().eq(freq.rows.iter().map(|r| r.cm1).filter(|&v| v != 0.0))
+    }
+
     pub(crate) fn archive(&self) -> FrequencyArchive {
         FrequencyArchive {
             result: self.result.clone(),
@@ -207,6 +224,7 @@ impl FrequencyArchive {
         if let Some(r) = &self.result {
             let n = r.frequencies_cm1.len();
             if r.atoms.is_empty()
+                || r.reported_modes.as_ref().is_some_and(|ids| ids.len() != n)
                 || r.atoms.len() != r.coords_angstrom.len()
                 || r.coords_angstrom.iter().any(|p| !p.is_finite())
                 || r.modes.nrows() != r.atoms.len() * 3
@@ -935,6 +953,7 @@ fn analyze(
         .collect();
 
     Ok(FrequencyResult {
+        reported_modes: None,
         atoms: raw.atoms,
         coords_angstrom,
         modes: result.modes,
@@ -975,6 +994,10 @@ struct ImportedModes {
     low_frequencies_cm1: Vec<f64>,
     /// Named in the panel so it is clear what was read and what was computed.
     program: String,
+    #[serde(default)]
+    reported_multiplicity: Option<i32>,
+    #[serde(default)]
+    reported_modes: Option<Vec<(usize, bool)>>,
 }
 
 /// Either a Hessian we can analyse ourselves, or a finished set of modes.
@@ -987,12 +1010,95 @@ enum HessianSource {
     Imported(Box<ImportedModes>),
 }
 
+/// Consume the vectors but leave the printed table for the output window.
+fn orca_source(output: &mut super::orca_output::Output) -> Result<HessianSource, String> {
+    if output.frequencies.is_none() {
+        return Err("No vibrational frequencies were printed in this ORCA output.".into());
+    }
+    if !output.matching_frequencies() {
+        return Err("ORCA frequencies do not have a matching final geometry.".into());
+    }
+    let data = output.frequencies.as_mut().unwrap();
+    if data.incomplete() {
+        return Err("Analysis requires a complete frequency table. The printed rows are available in ORCA output.".into());
+    }
+    let geometry = data.geometry.as_ref().unwrap();
+    let axes = 3 * geometry.atoms.len();
+    if !super::orca_output::fits_dense_modes(axes, data.rows.len()) {
+        return Err("This mode matrix is too large to animate. The output window lists the printed frequencies.".into());
+    }
+    let count = data.rows.iter().filter(|r| r.cm1 != 0.0).count();
+    let mut modes = Array2::zeros((axes, count));
+    let mut frequencies_cm1 = Vec::with_capacity(count);
+    let mut intensities = Vec::with_capacity(count);
+    let mut low = Vec::new();
+    for row in &mut data.rows {
+        if row.cm1 == 0.0 {
+            low.push(row.cm1);
+            continue;
+        }
+        let col = frequencies_cm1.len();
+        frequencies_cm1.push(row.cm1);
+        intensities.push(row.intensity.unwrap_or(0.0));
+        if let Some(vector) = row.vector.take() {
+            for (dest, value) in modes.column_mut(col).iter_mut().zip(vector) {
+                *dest = value;
+            }
+        }
+    }
+    let mut printed: Vec<_> = data.rows.iter().collect();
+    printed.sort_by(|a, b| a.cm1.total_cmp(&b.cm1));
+    let imported = ImportedModes {
+        reported_modes: Some(printed.iter().map(|r| (r.number, r.intensity.is_some())).collect()),
+        atoms: geometry.atoms.clone(),
+        coords_bohr: geometry.positions.iter()
+            .flat_map(|p| p.to_array())
+            .map(|v| v as f64 * ANGSTROM_TO_BOHR)
+            .collect(),
+        frequencies_cm1,
+        ir_intensities_km_mol: intensities,
+        modes,
+        low_frequencies_cm1: low,
+        program: "ORCA".into(),
+        reported_multiplicity: data.multiplicity.or(output.multiplicity),
+    };
+    Ok(HessianSource::Imported(Box::new(imported)))
+}
+
+/// A structure import owns the geometry. Do not let a previous animation
+/// or the Hessian loader's pending geometry replace it on the next frame.
+pub(crate) fn load_orca_modes(
+    output: &mut super::orca_output::Output,
+    path: &Path,
+    panel: &mut XtbFreqPanelState,
+    task: &mut XtbFrequencyTask,
+) -> Result<bool, String> {
+    if task.is_running() {
+        return Err("A frequency calculation is running. Reopen this output after it finishes.".into());
+    }
+    *task = XtbFrequencyTask::default();
+    panel.selected_mode = None;
+    panel.thermo_window_open = false;
+    panel.spectrum_window_open = false;
+    panel.gradient_file_name = None;
+    if output.frequencies.as_ref().is_none_or(|f| f.incomplete()) || !output.matching_frequencies() {
+        return Ok(false);
+    }
+    let source = orca_source(output)?;
+    let ok = adopt_hessian(source, None, path, panel, task);
+    task.pending_geometry = None;
+    if ok {
+        Ok(true)
+    } else {
+        Err(task.last_message.clone().unwrap_or_else(|| "Could not import the ORCA modes.".into()))
+    }
+}
+
 /// Builds a result from modes another program computed, calculating only the
 /// thermochemistry.
 ///
-/// There is no projection to do -- the source already removed translations and
-/// rotations, which is why it prints `3N - 6` modes -- so the Eckart setting
-/// does not apply and no mode is classified as "low".
+/// The source has already handled translation/rotation projection. Retain
+/// any printed residuals as non-animatable rows alongside the vibrations.
 fn analyze_imported(
     imported: ImportedModes,
     multiplicity: i32,
@@ -1097,6 +1203,7 @@ fn analyze_imported(
 
     Ok(FrequencyResult {
         atoms: imported.atoms,
+        reported_modes: imported.reported_modes,
         coords_angstrom,
         modes: ordered_modes,
         frequencies_cm1,
@@ -1110,13 +1217,17 @@ fn analyze_imported(
         rot_symmetry,
         eckart_used: EckartMode::Off,
         frequency_scale: scaled.then_some(frequency_scale),
-        source_note: Some(format!(
+        source_note: if imported.program == "ORCA" {
+            Some("ORCA frequencies as printed, including any scaling applied by ORCA. \
+                  Only modes with complete displacements can be animated. \
+                  Beavyr computes the thermochemistry from these frequencies.".into())
+        } else { Some(format!(
             "Normal modes, frequencies and IR intensities are {}'s own, read from the \
              file. The thermochemistry below is computed here from those frequencies, \
              at the temperature, cutoff and symmetry number set in this panel -- it is \
              not {}'s.",
             imported.program, imported.program
-        )),
+        )) },
         reaction_path_fallback_note: None,
         // An imported job brings finished modes, so there is no second
         // projection of ours to compare against and no intensity of ours to
@@ -1136,15 +1247,16 @@ fn analyze_imported(
 /// Reads a frequency file, along with any empirical scaling factor it asks
 /// for, and says which kind it is.
 ///
-/// Two kinds are recognised, and they are not the same thing:
+/// Supported files include:
 /// * an ORCA `.hess`, which holds the force-constant matrix -- we project and
 ///   diagonalise it ourselves;
-/// * a Gaussian `.log`, which holds the finished frequencies, intensities and
+/// * ORCA or Gaussian text outputs, with finished frequencies, intensities and
 ///   normal coordinates but no Hessian -- we take those as given and compute
 ///   only the thermochemistry.
 fn read_hessian_file(path: &Path) -> Result<(HessianSource, Option<f64>), String> {
-    let text = std::fs::read_to_string(path)
+    let bytes = std::fs::read(path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let text = String::from_utf8_lossy(&bytes);
 
     if super::gaussian_log::is_gaussian_log(&text) {
         let g = super::gaussian_log::parse_gaussian_log(&text)
@@ -1162,10 +1274,17 @@ fn read_hessian_file(path: &Path) -> Result<(HessianSource, Option<f64>), String
             modes: g.modes,
             low_frequencies_cm1: g.low_frequencies_cm1,
             program: "Gaussian".to_string(),
+            reported_multiplicity: None,
+            reported_modes: None,
         };
         // Gaussian applies any scaling factor itself and prints the scaled
         // frequencies, so there is nothing here for us to apply.
         return Ok((HessianSource::Imported(Box::new(imported)), None));
+    }
+
+    if super::orca_output::is_orca_output(&text) {
+        let mut output = super::orca_output::parse(&text)?;
+        return Ok((orca_source(&mut output)?, None));
     }
 
     let hess = super::hessian_io::parse(&text, None)
@@ -1539,15 +1658,19 @@ pub(crate) fn load_gradient_from_path(
 /// `$frequency_scale_factor` and reports its frequencies already scaled by it
 /// -- that becomes the panel's factor, so the numbers shown match the ones the
 /// user already has in their output file. They can still change it afterwards.
-fn load_hessian_from_dialog(freq_panel: &mut XtbFreqPanelState, freq_task: &mut XtbFrequencyTask) {
+fn load_hessian_from_dialog(freq_panel: &mut XtbFreqPanelState, freq_task: &mut XtbFrequencyTask) -> Option<PathBuf> {
     let Some(path) = crate::recent_dir::pick_file(
         crate::recent_dir::open()
-            .add_filter("Hessian or frequency output", &["hess", "hessian", "txt", "dat", "log", "out"])
+            .add_filter("Hessian or frequency output", &["hess", "hessian", "txt", "dat", "log", "out", "LOG", "OUT"])
             .add_filter("All files", &["*"]),
     ) else {
-        return;
+        return None;
     };
+    if crate::cli::classify(&path, &crate::cli::sniff(&path)) == crate::cli::FileKind::OrcaOutput {
+        return Some(path);
+    }
     load_hessian_from_path(&path, freq_panel, freq_task);
+    None
 }
 
 /// The half of the above that does the work, given a path we already have.
@@ -1620,6 +1743,15 @@ fn adopt_hessian(
     freq_panel: &mut XtbFreqPanelState,
     freq_task: &mut XtbFrequencyTask,
 ) -> bool {
+    let multiplicity = match &source {
+        HessianSource::Imported(data) if data.program == "ORCA" => {
+            // ORCA has already scaled the printed frequencies, even if a
+            // previous .hess left a non-unit factor in the panel.
+            freq_panel.frequency_scale = 1.0;
+            data.reported_multiplicity.unwrap_or(1)
+        }
+        _ => 1,
+    };
     if let Some(scale) = file_scale {
         freq_panel.frequency_scale = scale;
     }
@@ -1631,10 +1763,8 @@ fn adopt_hessian(
     // The gradient was checked against the previous structure, so it cannot be
     // carried over to this one.
     freq_panel.gradient_file_name = None;
-    // A loaded Hessian carries no charge or spin state of its own; the modes
-    // and thermochemistry only need the electronic multiplicity for the
-    // electronic partition function, and 1 is the sane default.
-    freq_task.last_multiplicity = 1;
+    freq_task.last_multiplicity = multiplicity;
+    freq_panel.selected_mode = None;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -1715,21 +1845,23 @@ pub fn xtb_frequency_panel(
     opt_panel: &super::xtb_optimize::XtbPanelState,
     mol: &mut Molecule,
     traj: &mut TrajectoryState,
-) {
+) -> Option<PathBuf> {
+    let mut orca_output = None;
     ui.scope(|ui| {
         crate::ui_style::modern(ui);
         if ui
             .add_enabled(
                 !freq_task.is_running(),
-                crate::ui_style::primary("Load Hessian…")
+                crate::ui_style::primary("Load Hessian or output…")
                     .min_size([ui.available_width(), 36.0].into()),
             )
             .clicked()
         {
-            load_hessian_from_dialog(freq_panel, freq_task);
+            orca_output = load_hessian_from_dialog(freq_panel, freq_task);
         }
         frequency_panel_body(ui, freq_panel, freq_task, opt_panel, mol, traj);
     });
+    orca_output
 }
 
 fn frequency_panel_body(
@@ -1823,7 +1955,7 @@ fn frequency_panel_body(
                     egui::DragValue::new(&mut freq_panel.thermo_temp_k).range(1.0..=2000.0),
                 )
                 .changed();
-            ui.label("Cutoff (cm⁻¹)");
+            ui.label("Cutoff (cm^-1)");
             reanalyze |= ui
                 .add_enabled(
                     !running,
@@ -2204,12 +2336,12 @@ fn frequency_panel_body(
                     // projected one. Which modes moved is the point of running
                     // the projection at all.
                     let standard = result.standard_frequencies_cm1.as_deref();
-                    ui.strong("Mode");
+                    ui.strong(if result.reported_modes.is_some() { "ORCA #" } else { "Mode" });
                     if standard.is_some() {
-                        ui.strong("Standard (cm⁻¹)");
-                        ui.strong("RP-Proj (cm⁻¹)");
+                        ui.strong("Standard (cm^-1)");
+                        ui.strong("RP-Proj (cm^-1)");
                     } else {
-                        ui.strong("Frequency (cm⁻¹)");
+                        ui.strong("Frequency (cm^-1)");
                     }
                     ui.strong("IR (km/mol)");
                     ui.strong("");
@@ -2222,10 +2354,12 @@ fn frequency_panel_body(
                         let freq = result.frequencies_cm1[i];
                         let is_imaginary = result.negative_indices.contains(&i);
                         let is_low = result.zero_indices.contains(&i);
+                        let printed = result.reported_modes.as_ref().and_then(|v| v.get(i));
+                        let precision = if printed.is_some() { 2 } else { 1 };
                         let label = if is_imaginary {
-                            format!("{:.1} i", freq.abs())
+                            format!("{:.precision$} i", freq.abs())
                         } else {
-                            format!("{freq:.1}")
+                            format!("{freq:.precision$}")
                         };
                         let color = if is_imaginary {
                             egui::Color32::from_rgb(220, 80, 80)
@@ -2234,7 +2368,7 @@ fn frequency_panel_body(
                         } else {
                             ui.visuals().text_color()
                         };
-                        ui.label(format!("{}", i + 1));
+                        ui.label(printed.map_or(i + 1, |&(number, _)| number).to_string());
                         if let Some(standard) = standard {
                             // Both lists are 3N long and sorted ascending, so
                             // a row compares the i-th lowest eigenvalue under
@@ -2268,7 +2402,7 @@ fn frequency_panel_body(
                             }
                         }
                         ui.colored_label(color, label);
-                        if has_ir {
+                        if printed.map_or(has_ir, |&(_, available)| available) {
                             ui.label(format!("{:.2}", result.ir_intensities_km_mol[i]));
                         } else {
                             ui.weak("N/A");
@@ -2508,7 +2642,7 @@ fn ir_spectrum_window(
                 // A stick spectrum has no width to speak of -- it is drawn
                 // (and exported) at the exact predicted frequencies.
                 ui.add_enabled_ui(!freq_panel.spectrum_broadening.is_sticks(), |ui| {
-                    ui.label("Width (cm\u{207b}\u{b9})");
+                    ui.label("Width (cm^-1)");
                     ui.add(
                         egui::DragValue::new(&mut freq_panel.spectrum_width_cm1).range(0.5..=200.0),
                     );
@@ -2573,7 +2707,7 @@ fn ir_spectrum_window(
                 x_max,
                 tick_step: Some(TICK_STEP_CM1),
                 tick_decimals: 0,
-                title: "Wavenumber (cm\u{207b}\u{b9})",
+                title: "Wavenumber (cm^-1)",
             };
             draw_spectrum(
                 ui,
@@ -2583,7 +2717,7 @@ fn ir_spectrum_window(
                 &axis,
                 &|i| {
                     format!(
-                        "{:.1} cm\u{207b}\u{b9}\n{:.2} km/mol",
+                        "{:.1} cm^-1\n{:.2} km/mol",
                         peaks[i].0, peaks[i].1
                     )
                 },
@@ -3979,5 +4113,59 @@ mod tests {
         );
         let result = task.result.as_ref().expect("an analysis");
         assert_eq!(result.atoms.len(), 4);
+    }
+}
+
+#[cfg(test)]
+mod orca_text_tests {
+    use super::*;
+
+    #[test]
+    fn orca_output_in_vibrations_preserves_printed_mode_numbers_and_spin() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/TS_Gamma-3-6_ZZ-S_11.out");
+        let mut panel = XtbFreqPanelState::default();
+        panel.frequency_scale = 0.974;
+        let mut task = XtbFrequencyTask::default();
+        assert!(load_hessian_from_path(&path, &mut panel, &mut task));
+        assert_eq!(task.last_multiplicity, 2);
+        assert!(task.pending_geometry.take().is_some());
+        assert_eq!(panel.frequency_scale, 1.0);
+        let r = task.result.as_ref().unwrap();
+        assert_eq!(r.frequencies_cm1[0], -602.61);
+        let labels = r.reported_modes.as_ref().unwrap();
+        assert_eq!(labels[0], (6, false));
+        assert_eq!(labels[1], (0, false));
+        assert_eq!(labels[7], (7, true));
+        panel.thermo_temp_k = 310.0;
+        assert!(reanalyze_stored_hessian(&panel, &mut task));
+        assert_eq!(task.result.unwrap().frequencies_cm1[0], -602.61);
+    }
+
+    #[test]
+    fn an_interrupted_orca_table_stays_in_the_report_without_generating_thermochemistry() {
+        let mut out = super::super::orca_output::parse(
+            "* O R C A *\nCARTESIAN COORDINATES (ANGSTROEM)\nO 0 0 0\nH 0 0 1\nH 1 0 0\n\n\
+             VIBRATIONAL FREQUENCIES\n  6: 1550.34 cm**-1\n  7: 35",
+        ).unwrap();
+        let mut task = XtbFrequencyTask::default();
+        let mut panel = XtbFreqPanelState::default();
+        assert!(!load_orca_modes(&mut out, Path::new("interrupted.out"), &mut panel, &mut task).unwrap());
+        assert!(task.result.is_none());
+        assert_eq!(out.frequencies.unwrap().rows[0].cm1, 1550.34);
+        assert!(out.diagnostics.iter().any(|d| d.message.contains("Incomplete frequency")));
+    }
+
+    #[test]
+    fn a_printed_frequency_without_a_vector_is_readable_but_not_animatable() {
+        let mut out = super::super::orca_output::parse(
+            "* O   R   C   A *\nCARTESIAN COORDINATES (ANGSTROEM)\nH 0 0 0\nH 0 0 0.74\n\n\
+             VIBRATIONAL FREQUENCIES\n  5:    4200.25 cm**-1\n",
+        ).unwrap();
+        let mut task = XtbFrequencyTask::default();
+        let mut panel = XtbFreqPanelState::default();
+        assert!(load_orca_modes(&mut out, Path::new("test.out"), &mut panel, &mut task).unwrap());
+        let r = task.result.unwrap();
+        assert_eq!(r.frequencies_cm1, [4200.25]);
+        assert!(!r.is_animatable(0) && !r.has_ir_intensities());
     }
 }

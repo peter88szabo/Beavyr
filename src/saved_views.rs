@@ -128,7 +128,6 @@ fn ui(
     mut orbit: ResMut<OrbitCamera>,
     mol: Res<Molecule>,
     camera: Query<(&Camera, &GlobalTransform), With<crate::scene::MainCamera>>,
-    windows: Query<&Window>,
     mut regions: ResMut<crate::ui::UiPanelRegions>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
@@ -279,8 +278,7 @@ fn ui(
         }
     }
     if library.show_labels && library.atoms == mol.atoms {
-        if let (Ok((camera, transform)), Ok(window)) = (camera.single(), windows.single()) {
-            let scale = window.scale_factor() as f32;
+        if let Ok((camera, transform)) = camera.single() {
             let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Background,
                 egui::Id::new("custom_atom_labels"),
@@ -288,7 +286,7 @@ fn ui(
             for label in &library.labels {
                 if let Some(&position) = mol.pos.get(label.atom) {
                     if let Ok(p) = camera.world_to_viewport(transform, position) {
-                        let p = egui::pos2(p.x / scale, p.y / scale);
+                        let p = egui::pos2(p.x, p.y);
                         if !regions.covers(Vec2::new(p.x, p.y)) {
                             painter.text(
                                 p + egui::vec2(1., 1.),

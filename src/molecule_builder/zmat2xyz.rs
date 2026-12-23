@@ -178,9 +178,20 @@ pub fn xyz_to_zmat(symbols: &[String], coords: &[Vec3]) -> Vec<ZAtom> {
 }
 
 pub fn zmat_to_xyz(zmat: &[ZAtom]) -> Vec<Vec3> {
+    rebuild_in_frame(zmat, &[], 0)
+}
+
+/// Editing a row should leave earlier atoms in place. The first three rows
+/// lack the references to specify a global origin, axis and plane, so take
+/// those from the displayed structure when available.
+pub(super) fn rebuild_in_frame(zmat: &[ZAtom], old: &[Vec3], first_change: usize) -> Vec<Vec3> {
     let mut coords: Vec<Vec3d> = Vec::with_capacity(zmat.len());
 
     for (i, atom) in zmat.iter().enumerate() {
+        if i < first_change && i < old.len() {
+            coords.push(old[i].into());
+            continue;
+        }
         // A missing reference used to fall back to atom 1.  For any row past
         // the third that means measuring against an arbitrary distant atom,
         // which silently rebuilds the row's geometry in an unrelated frame --
@@ -199,12 +210,13 @@ pub fn zmat_to_xyz(zmat: &[ZAtom]) -> Vec<Vec3> {
         let clamp_ref =
             |value: Option<usize>, max_ref: usize| -> usize { resolve(value, 1, max_ref) };
         let pos = match i {
-            0 => Vec3d::new(0.0, 0.0, 0.0),
+            0 => old.first().copied().unwrap_or(Vec3::ZERO).into(),
             1 => {
                 let r1 = clamp_ref(atom.bond_ref, i);
                 let bond = atom.bond_len;
                 let base = coords[r1];
-                base.add(Vec3d::new(bond, 0.0, 0.0))
+                let axis = old.get(1).and_then(|&p| (p - old[0]).try_normalize()).unwrap_or(Vec3::X);
+                base.add(Vec3d::from(axis).normalize().scale(bond))
             }
             2 => {
                 let r1 = clamp_ref(atom.bond_ref, i);
@@ -215,7 +227,11 @@ pub fn zmat_to_xyz(zmat: &[ZAtom]) -> Vec<Vec3> {
                 let p1 = coords[r1];
                 let p2 = coords[r2];
                 let e1 = p1.sub(p2).normalize();
-                let e2 = pick_perpendicular(e1);
+                let e2 = old.get(i)
+                    .map(|&p| e1.cross(Vec3d::from(p).sub(Vec3d::from(old[r1]))))
+                    .filter(|n| n.norm() > 1e-6)
+                    .map(|n| n.normalize())
+                    .unwrap_or_else(|| pick_perpendicular(e1));
                 let e3 = e2.cross(e1).normalize();
 
                 p1.add(e1.scale(-bond * theta.cos()))

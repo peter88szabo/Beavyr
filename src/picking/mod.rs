@@ -65,7 +65,12 @@ pub struct PickerPlugin;
 impl Plugin for PickerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ClickTracker>()
-            .add_systems(Update, pick_and_emit_atom);
+            .add_systems(
+                Update,
+                pick_and_emit_atom
+                    .after(crate::UpdateSet::Core)
+                    .before(crate::UpdateSet::Extras),
+            );
     }
 }
 
@@ -116,7 +121,7 @@ impl ClickTracker {
 
 /// Centralized screen-space picking:
 /// - Ignores clicks over egui panels
-/// - Converts window cursor to PHYSICAL px
+/// - Uses Bevy's logical cursor and viewport coordinates
 /// - Emits `ViewportClicked` for every deliberate click, atom or background
 /// - Emits `AtomPicked` on top of that for each armed tool (Measurements /
 ///   builder rotate tool), which need several ordered picks
@@ -162,7 +167,7 @@ fn pick_and_emit_atom(
         ) {
             tracker.press(hit);
         }
-    } else if buttons.pressed(MouseButton::Left) {
+    } else if buttons.pressed(MouseButton::Left) || buttons.just_released(MouseButton::Left) {
         // Not on the press frame itself: that frame's motion is the movement
         // that brought the pointer to the atom, not a drag away from it.
         tracker.moved(travel);
@@ -229,14 +234,9 @@ fn press_target(
     }
     let (cam, cam_xf) = q_cam.single().ok()?;
 
-    // Convert logical -> physical px for world_to_viewport
-    let mouse_px = mouse_logical * window.scale_factor() as f32;
-
     Some(
-        screen::find_nearest_visible_atom(cam, cam_xf, &mol.pos, mouse_px, 18.0, |i| {
-            !hidden.contains(&i) && crate::scene::element_visible(&mol.atoms[i], settings)
-        })
-        .map(|(hit_idx, _)| hit_idx),
+        screen::find_nearest_visible_atom(cam, cam_xf, mol, mouse_logical, hidden, settings)
+            .map(|(hit_idx, _)| hit_idx),
     )
 }
 

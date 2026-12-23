@@ -175,6 +175,14 @@ pub(crate) fn element_visible(sym: &str, settings: &MolSettings) -> bool {
         .unwrap_or(true)
 }
 
+/// Match element filters and trace visibility in drawing, labels and picking.
+pub(crate) fn atom_visible(mol: &Molecule, i: usize, settings: &MolSettings) -> bool {
+    let sym = &mol.atoms[i];
+    element_visible(sym, settings)
+        && (settings.representation != RepresentationMode::BackboneTrace
+            || (sym != "H" && mol.topology.as_ref().is_none_or(|t| t.backbone_atom(i))))
+}
+
 /// Sphere tessellation level for the current representation.
 fn atom_display_resolution(settings: &MolSettings) -> u32 {
     match settings.representation {
@@ -971,10 +979,7 @@ pub fn rebuild_if_dirty(
                 continue;
             }
             let sym = &mol.atoms[i];
-            if matches!(settings.representation, RepresentationMode::BackboneTrace) && (sym == "H" || mol.topology.as_ref().is_some_and(|t| !t.backbone_atom(i))) {
-                continue;
-            }
-            if !element_visible(sym, &settings) {
+            if !atom_visible(&mol, i, &settings) {
                 continue;
             }
             let r_cov = atom_display_radius(sym, &settings);
@@ -1772,7 +1777,8 @@ mod axis_gizmo_tests {
     }
 }
 
-/// Whether a bond has a dummy at either end, and so is not drawn.
+/// Hide centroid bonds. A vacant coordination site is also an X, but
+/// its spoke is the visual guide for selecting and replacing the site.
 ///
 /// Only hidden, not removed: the bond stays in `mol.bonds`, because the
 /// fragment editor finds the ring to rotate by asking which atoms lie beyond
@@ -1782,6 +1788,7 @@ fn bond_touches_dummy(mol: &Molecule, i: usize, j: usize) -> bool {
         mol.atoms
             .get(k)
             .is_some_and(|symbol| crate::molecule::is_dummy(symbol))
+            && !crate::molecule_builder::coordination::is_site(mol, k)
     };
     is_dummy(i) || is_dummy(j)
 }

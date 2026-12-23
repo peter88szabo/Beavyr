@@ -109,6 +109,19 @@ impl Topology {
             })
     }
 
+    /// Append atoms with fresh IDs and unknown charges. Callers supply bonds
+    /// and any known charges explicitly.
+    pub fn append_atoms(&mut self, symbols: &[String], residue: Option<u64>) {
+        let first = self.atoms.iter().map(|a| a.id).max().unwrap_or(0) + 1;
+        self.elements.extend_from_slice(symbols);
+        self.atoms.extend((0..symbols.len()).map(|i| AtomInfo {
+            id: first + i as u64,
+            residue,
+            name: String::new(),
+            charge: None,
+        }));
+    }
+
     pub fn retain(&mut self, mapping: &[Option<usize>]) {
         self.elements = self
             .elements

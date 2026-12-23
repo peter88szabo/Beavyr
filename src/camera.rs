@@ -126,7 +126,8 @@ pub fn orbit_camera_system(
     }
 
     // Rotate (LMB) with no angular limits.
-    if cam.rotating {
+    // Motion on the press frame brought the cursor to its click target.
+    if cam.rotating && !buttons.just_pressed(MouseButton::Left) {
         let yaw = Quat::from_axis_angle(Vec3::Y, -mouse_delta.x * cam.rotate_sensitivity);
         let right_axis = (cam.orientation * Vec3::X).normalize();
         let pitch = Quat::from_axis_angle(right_axis, -mouse_delta.y * cam.rotate_sensitivity);
@@ -137,7 +138,7 @@ pub fn orbit_camera_system(
     let right = cam.orientation * Vec3::X;
     let up = cam.orientation * Vec3::Y;
     // pan (RMB): move target AND eye together in camera plane
-    if cam.panning {
+    if cam.panning && !buttons.just_pressed(MouseButton::Right) {
         let pan_scale = cam.pan_sensitivity * cam.radius;
         // drag right -> move +right; drag up (negative y) -> move +up
         let delta_world = right * (mouse_delta.x * pan_scale) + up * (-mouse_delta.y * pan_scale);

@@ -3,8 +3,12 @@
 
 use super::*;
 use crate::molecule::{atomic_number, composition, element_symbol, is_dummy};
+use crate::molecule_builder::coordination;
 use crate::structure_history::StructureHistory;
 use crate::trajectory::TrajectoryState;
+
+#[path = "coordination_panel.rs"]
+mod coordination_panel;
 
 const ACCENT: egui::Color32 = egui::Color32::from_rgb(104, 174, 255);
 const COMMON_ATOMS: &[&str] = &["H", "C", "N", "O", "S", "F", "Cl"];
@@ -21,13 +25,24 @@ const REPLACE_FILL: egui::Color32 = egui::Color32::from_rgb(168, 98, 32);
 const PEPTIDE_FILL: egui::Color32 = egui::Color32::from_rgb(46, 125, 70);
 const PEPTIDE_STROKE: egui::Color32 = egui::Color32::from_rgb(150, 220, 120);
 
+#[derive(Clone, Copy, PartialEq, Default)]
+enum Library {
+    #[default]
+    BuiltIn,
+    Personal,
+    Coordination,
+}
+
 #[derive(Clone, Default)]
 struct PanelState {
     docked: bool,
     close_requested: bool,
     search: String,
-    my_fragments: bool,
+    library: Library,
+    template: coordination::Template,
     placement_open: bool,
+    reveal_adjustment: bool,
+    last_body_height: f32,
     save_fragment: super::super::custom_fragments::SaveForm,
     status: String,
 }
@@ -87,6 +102,8 @@ fn card(ui: &egui::Ui) -> egui::Frame {
 #[derive(Clone)]
 enum Action {
     Peptide(Box<super::super::peptide::Build>),
+    Template(coordination::Template),
+    Fill { site: usize, all: bool },
     Place,
     Add,
     Replace,
@@ -198,9 +215,17 @@ pub(super) fn contents(
                 }
                 ui.add_enabled_ui(available && !zmat.add_atom_active, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        let text = |s: &str| egui::RichText::new(s).size(FRAGMENT_TILE_FONT);
-                        ui.selectable_value(&mut panel.my_fragments, false, text("Built-in"));
-                        ui.selectable_value(&mut panel.my_fragments, true, text("My fragments"));
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.spacing_mut().button_padding.x = 4.0;
+                        let text = |s: &str| egui::RichText::new(s).size(12.5);
+                        ui.selectable_value(&mut panel.library, Library::BuiltIn, text("Built-in"));
+                        ui.selectable_value(&mut panel.library, Library::Personal, text("My fragments"));
+                        if ui.selectable_value(&mut panel.library, Library::Coordination, text("Coordination"))
+                            .on_hover_text("Coordination geometries and ligands")
+                            .changed() && coordination::ligand(&zmat.frag_name).is_none()
+                        {
+                            zmat.frag_name = "Ligand: CO".into();
+                        }
                         let peptide =
                             egui::Button::new(text("Peptide Builder…").color(egui::Color32::WHITE))
                                 .fill(PEPTIDE_FILL)
@@ -213,7 +238,11 @@ pub(super) fn contents(
                             zmat.peptide.open = true;
                         }
                     });
-                    if panel.my_fragments {
+                    if panel.library == Library::Coordination {
+                        coordination_panel::show(ui, &mut panel, zmat, mol, &mut action);
+                        return;
+                    }
+                    if panel.library == Library::Personal {
                         ui.add(
                             egui::TextEdit::singleline(&mut panel.search)
                                 .hint_text("Search my fragments")
@@ -259,10 +288,17 @@ pub(super) fn contents(
                 // This is the existing form, with its original style restored.
                 // Its sliders, state, Apply/Cancel/Reset and geometry code are
                 // deliberately shared, not copied or restyled.
-                ui.scope(|ui| {
+                let form = ui.scope(|ui| {
                     ui.set_style(original_style.clone());
                     placed_fragment_editor(ui, zmat, mol, settings);
                 });
+                let shrank = body_rect.height() + 1.0 < panel.last_body_height;
+                panel.last_body_height = body_rect.height();
+                if std::mem::take(&mut panel.reveal_adjustment)
+                    || (shrank && zmat.placed_editor.placed_atom().is_some())
+                {
+                    form.response.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+                }
             });
 
         let mut footer_ui = ui.new_child(
@@ -291,10 +327,15 @@ pub(super) fn contents(
     }
     let mut change = BuilderChange::None;
     if let Some(action) = action {
+        let picked = matches!(action, Action::References);
         match perform(action, editor, zmat, mol, settings, traj) {
             Ok(Some((result, message))) => {
                 change = result;
                 panel.status = message;
+                panel.reveal_adjustment = zmat.placed_editor.moving.is_some();
+                if picked {
+                    panel.placement_open = false;
+                }
             }
             Ok(None) => {}
             Err(error) => zmat.last_error = Some(error),
@@ -465,7 +506,7 @@ fn selection(
                     }
                     ui.add_enabled_ui(available, |ui| {
                         ui.menu_button("Change element…", |ui| {
-                            if let Some(symbol) = element_picker(ui, "change_selected_element") {
+                            if let Some(symbol) = element_picker(ui, "change_selected_element", true) {
                                 *action = Some(Action::ChangeElement(index, symbol));
                                 ui.close();
                             }
@@ -509,7 +550,7 @@ fn choose_atom(zmat: &mut ZMatrixBuilderState, symbol: &str) {
     zmat.last_error = None;
 }
 
-fn element_picker(ui: &mut egui::Ui, id: &str) -> Option<String> {
+fn element_picker(ui: &mut egui::Ui, id: &str, include_dummy: bool) -> Option<String> {
     let mut result = None;
     ui.push_id(id, |ui| {
         ui.label("Choose an element");
@@ -521,7 +562,7 @@ fn element_picker(ui: &mut egui::Ui, id: &str) -> Option<String> {
                     .show(ui, |ui| {
                         for (index, symbol) in (1..=118)
                             .filter_map(element_symbol)
-                            .chain(std::iter::once("X"))
+                            .chain(include_dummy.then_some("X"))
                             .enumerate()
                         {
                             if ui
@@ -583,7 +624,7 @@ fn palette(ui: &mut egui::Ui, zmat: &mut ZMatrixBuilderState) {
             }
         }
         ui.menu_button("More…", |ui| {
-            if let Some(symbol) = element_picker(ui, "insert_element") {
+            if let Some(symbol) = element_picker(ui, "insert_element", true) {
                 choose_atom(zmat, &symbol);
                 ui.close();
             }
@@ -649,6 +690,10 @@ fn placement_controls(
     mol: &Molecule,
     action: &mut Option<Action>,
 ) {
+    if let Some(site) = zmat.selected_index.filter(|&i| coordination::is_site(mol, i)) {
+        coordination_panel::fill_controls(ui, zmat, Some(site), Some(site), action);
+        return;
+    }
     card(ui).show(ui, |ui| {
         ui.set_min_width((ui.available_width() - 1.0).max(0.0));
         // The highlighted tile already shows what is chosen.
@@ -922,6 +967,12 @@ fn perform(
         }
         return Ok(None);
     }
+    let action = match (action, zmat.selected_index) {
+        (Action::Add | Action::Replace, Some(site)) if coordination::is_site(mol, site) => {
+            Action::Fill { site, all: false }
+        }
+        (action, _) => action,
+    };
     let before = current_step(zmat, mol);
     let empty_before = mol.atoms.is_empty();
     let outcome = perform_mutation(&action, editor, zmat, mol, settings);
@@ -946,10 +997,12 @@ fn perform(
     if !matches!(action, Action::Cleanup) {
         zmat.cleanup_report = None;
     }
-    if !matches!(action, Action::Add | Action::Replace | Action::Peptide(_)) {
+    if !matches!(action, Action::Add | Action::Replace | Action::References | Action::Peptide(_) | Action::Fill { .. }) {
         reset_fragment_targets(editor, zmat);
     }
-    if !matches!(action, Action::Peptide(_))
+    if matches!(action, Action::ChangeElement(..) | Action::Fill { .. }) {
+        zmat.selection.sync_indices_unchanged(mol);
+    } else if !matches!(action, Action::Peptide(_))
         && (!mol.atoms.starts_with(&before.atoms) || matches!(action, Action::Replace)) {
         zmat.selection = Default::default();
         zmat.selection.sync(mol);
@@ -996,6 +1049,17 @@ fn perform_mutation(
     settings: &mut MolSettings,
 ) -> Result<String, String> {
     match action {
+        Action::Template(template) => {
+            let first = coordination::place(mol, zmat.selected_index, template)?;
+            mol.recompute_bonds(settings.bond_thresh_scale, settings.hbond_cutoff);
+            zmat.zmat = zmat2xyz::xyz_to_zmat(&mol.atoms, &mol.pos);
+            set_selected_atom(zmat, &mol.atoms, Some(first));
+            zmat.selection.click(Some(first), false);
+            Ok(format!("Placed {} template", template.shape.name()))
+        }
+        Action::Fill { site, all } => {
+            coordination_panel::fill(*site, *all, editor, zmat, mol, settings)
+        }
         Action::Peptide(build) => {
             if zmat.selection.frozen.iter().any(|&i| {
                 build.host_mapping.get(i).copied().flatten()
@@ -1098,8 +1162,19 @@ fn perform_mutation(
             if atomic_number(symbol).is_none() && !is_dummy(symbol) {
                 return Err("Choose a recognised element.".into());
             }
+            let site = coordination::is_site(mol, *index);
             let atom = mol.atoms.get_mut(*index).ok_or("Select an atom first.")?;
+            if atom == symbol {
+                return Ok(String::new());
+            }
             let old = std::mem::replace(atom, symbol.clone());
+            if let Some(t) = &mut mol.topology {
+                t.elements[*index] = symbol.clone();
+                t.atoms[*index].charge = None;
+                if site {
+                    t.atoms[*index].name.clear();
+                }
+            }
             mol.recompute_bonds(settings.bond_thresh_scale, settings.hbond_cutoff);
             zmat.zmat = zmat2xyz::xyz_to_zmat(&mol.atoms, &mol.pos);
             set_selected_atom(zmat, &mol.atoms, Some(*index));
@@ -1126,14 +1201,20 @@ fn perform_mutation(
             Ok("Cleaned up geometry".into())
         }
         Action::References => {
+            zmat.last_error = None;
             if zmat.add_atom_auto {
                 commit_add_atom_auto(zmat, mol, settings);
             } else {
                 commit_add_atom_with_refs(zmat, mol, settings);
             }
-            if let Some(error) = &zmat.last_error {
+            if let Some(error) = zmat.last_error.as_ref().or(zmat.add_atom_status.as_ref()) {
                 return Err(error.clone());
             }
+            let open = editor.window_open;
+            editor.reset();
+            editor.window_open = open;
+            set_selected_atom(zmat, &mol.atoms, None);
+            zmat.selection.atoms.clear();
             Ok(format!("Added {} using picked references", zmat.new_symbol))
         }
         Action::Undo | Action::Redo => unreachable!("handled before mutation"),

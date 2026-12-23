@@ -15,6 +15,12 @@ pub struct Selection {
 }
 
 impl Selection {
+    /// Element changes and in-place substitutions leave earlier indices
+    /// intact. Preserve hidden and frozen atoms through those edits.
+    pub(super) fn sync_indices_unchanged(&mut self, mol: &Molecule) {
+        self.symbols.clone_from(&mol.atoms);
+    }
+
     pub fn sync(&mut self, mol: &Molecule) -> bool {
         if self.symbols == mol.atoms {
             return false;

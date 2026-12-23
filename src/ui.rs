@@ -38,13 +38,15 @@ const AXIS_LABEL_FONT_SIZE: f32 = 19.0;
 const ELEMENT_FILTER_S_BLOCK: [&str; 14] = [
     "H", "He", "Li", "Be", "Na", "Mg", "K", "Ca", "Rb", "Sr", "Cs", "Ba", "Fr", "Ra",
 ];
-const ELEMENT_FILTER_D_BLOCK: [&str; 29] = [
+const ELEMENT_FILTER_D_BLOCK: [&str; 38] = [
     "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Y", "Zr", "Nb", "Mo", "Tc", "Ru",
     "Rh", "Pd", "Ag", "Cd", "Hf", "Ta", "W", "Re", "Os", "Ir", "Pt", "Au", "Hg",
+    "Rf", "Db", "Sg", "Bh", "Hs", "Mt", "Ds", "Rg", "Cn",
 ];
-const ELEMENT_FILTER_P_BLOCK: [&str; 29] = [
+const ELEMENT_FILTER_P_BLOCK: [&str; 36] = [
     "B", "C", "N", "O", "F", "Ne", "Al", "Si", "P", "S", "Cl", "Ar", "Ga", "Ge", "As", "Se", "Br",
-    "Kr", "In", "Sn", "Sb", "Te", "I", "Xe", "Tl", "Pb", "Bi", "Po", "At",
+    "Kr", "In", "Sn", "Sb", "Te", "I", "Xe", "Tl", "Pb", "Bi", "Po", "At", "Rn",
+    "Nh", "Fl", "Mc", "Lv", "Ts", "Og",
 ];
 const ELEMENT_FILTER_F_BLOCK: [&str; 30] = [
     "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb", "Lu", "Ac",
@@ -173,6 +175,7 @@ pub fn ui_panel(
             ResMut<crate::project::ProjectState>,
             ResMut<crate::pes_sampling::PesSampling>,
             ResMut<crate::vibronic::VibronicState>,
+            ResMut<crate::orca_output_ui::Panel>,
         ),
     ),
 ) {
@@ -195,7 +198,7 @@ pub fn ui_panel(
         mut uvvis_task,
         startup_report,
         mut conformer_run,
-        (mut ts_generation, mut structure_history, mut qc_panel, mut qc_task, mut project, mut pes_sampling, mut vibronic),
+        (mut ts_generation, mut structure_history, mut qc_panel, mut qc_task, mut project, mut pes_sampling, mut vibronic, mut orca_output),
     ) = builder_resources;
     crate::project::restore_ui(ctx, &mut project);
     if !*style_initialized {
@@ -226,25 +229,14 @@ pub fn ui_panel(
         ctx.input(|i| (i.pointer.latest_pos(), i.pointer.secondary_clicked()));
     let mouse_over_ui = egui_wants_input.is_using_pointer() || egui_wants_input.is_popup_open();
     if let (Some(pos_points), true) = (latest_pos_opt, right_clicked) {
-        if !mouse_over_ui {
-            if let (Ok((cam_comp, _proj, cam_xform)), Ok(win)) = (q_cam.single(), windows.single())
-            {
-                // Convert egui logical points → PHYSICAL px
-                let scale = win.scale_factor() as f32;
-                let mouse_px = egui::pos2(pos_points.x * scale, pos_points.y * scale);
-
-                let (picked_idx, popup_pos) = if let Some((hit_idx, hit_px_pos)) =
+        let pointer = Vec2::new(pos_points.x, pos_points.y);
+        if !mouse_over_ui && !panel_regions.covers(pointer) {
+            if let Ok((cam_comp, _proj, cam_xform)) = q_cam.single() {
+                let (picked_idx, popup_pos) = if let Some((hit_idx, center)) =
                     crate::picking::screen::find_nearest_visible_atom(
-                        cam_comp, cam_xform, &mol.pos, Vec2::new(mouse_px.x, mouse_px.y), 18.0,
-                        |i| {
-                            !zmat_state.selection.hidden.contains(&i)
-                                && crate::scene::element_visible(&mol.atoms[i], &settings)
-                        },
+                        cam_comp, cam_xform, &mol, pointer, &zmat_state.selection.hidden, &settings,
                     ) {
-                    (
-                        hit_idx as i32,
-                        egui::pos2(hit_px_pos.x / scale, hit_px_pos.y / scale),
-                    )
+                    (hit_idx as i32, egui::pos2(center.x, center.y))
                 } else {
                     (-1, pos_points)
                 };
@@ -421,8 +413,14 @@ pub fn ui_panel(
                         crate::animation_export::button(ui);
                         crate::saved_views::button(ui);
                         if ui.add(crate::ui_style::primary("Open structure…")).clicked_once() {
-                            let dlg = crate::recent_dir::open().add_filter("Structures", &["xyz", "pdb", "ent", "cif", "mmcif"]);
+                            let dlg = crate::recent_dir::open()
+                                .add_filter("Structures and ORCA outputs", &["xyz", "pdb", "ent", "cif", "mmcif", "out", "log", "OUT", "LOG"])
+                                .add_filter("ORCA output", &["out", "log", "OUT", "LOG"]);
                             if let Some(path) = crate::recent_dir::pick_file(dlg) {
+                                if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("out") || ext.eq_ignore_ascii_case("log")) {
+                                    orca_output.pending = Some(path);
+                                    return;
+                                }
                                 let previous = structure_history.before(&mol, &traj);
                                 match load_xyz_from_path(
                                     &path,
@@ -444,6 +442,7 @@ pub fn ui_panel(
                             }
                         }
 
+                        orca_output.button(ui);
                     });
                     // The coordinate actions on a row of their own.
                     ui.horizontal_wrapped(|ui| {
@@ -709,14 +708,16 @@ pub fn ui_panel(
                 Tab::Vibrations.default_size(),
                 "Frequency Analysis",
                 |ui| {
-                    xtb_frequency_panel(
+                    if let Some(path) = xtb_frequency_panel(
                         ui,
                         &mut xtb_freq_panel_state,
                         &mut xtb_freq_task,
                         &xtb_panel_state,
                         &mut mol,
                         &mut traj,
-                    );
+                    ) {
+                        orca_output.pending = Some(path);
+                    }
                     // A Hessian loaded from a file arrives with its own geometry.
                     // Putting it on screen is what makes the mode list mean
                     // anything -- the program starts with an empty viewport, so
@@ -1849,6 +1850,30 @@ pub fn ui_panel(
     };
 
     ui_layout.open = open_windows;
+    if let Some(path) = orca_output.pending.take() {
+        let targets = crate::orca_output_ui::Targets {
+            mol: &mut mol,
+            settings: &mut settings,
+            camera: &mut cam,
+            xyz: &mut xyz_buf,
+            trajectory: &mut traj,
+            history: &mut structure_history,
+            frequencies: &mut xtb_freq_panel_state,
+            task: &mut xtb_freq_task,
+            uvvis: &mut uvvis_state,
+            layout: &mut ui_layout,
+        };
+        match orca_output.load(&path, targets, &mut ev_changed) {
+            Ok(_) => ctx.data_mut(|d| d.insert_persisted(egui::Id::new("xyz_edit_mode"), false)),
+            Err(error) => crate::runtime_warning::push(ctx, "Cannot open ORCA output", &error),
+        }
+    }
+    if let Some(rect) = orca_output.window(
+        ctx, &mol, &mut ui_layout, &xtb_panel_state, &mut orbital_state, &xtb_freq_task, &uvvis_state,
+        xtb_freq_panel_state.selected_mode.is_some() && traj.playing,
+    ) {
+        window_rects.push(rect);
+    }
     trajectory::controls::stop_when_panel_closes(
         &mut traj, trajectory_was_open, ui_layout.open[Tab::Trajectory.index()],
     );
@@ -2216,14 +2241,13 @@ pub fn ui_panel(
 
     if (show_type || show_index) && mol.pos.len() == mol.atoms.len() {
         refresh_atom_label_cache(&mut xyz_buf, &mol, &ctx);
-        if let (Ok((cam_comp, _proj, cam_xform)), Ok(win)) = (q_cam.single(), windows.single()) {
+        if let Ok((cam_comp, _proj, cam_xform)) = q_cam.single() {
             egui::Area::new(egui::Id::new("atom_labels_overlay"))
                 .movable(false)
                 .interactable(false)
                 .order(egui::Order::Tooltip)
                 .show(&ctx, |ui| {
                     let painter = ui.painter();
-                    let scale = win.scale_factor() as f32;
 
                     // Pre-laid-out galleys from `refresh_atom_label_cache`.  Laying
                     // text out per atom per frame here was the actual cost of having
@@ -2236,14 +2260,14 @@ pub fn ui_panel(
                     };
 
                     for (i, &p_world) in mol.pos.iter().enumerate() {
-                        if zmat_state.selection.hidden.contains(&i) {
+                        if zmat_state.selection.hidden.contains(&i) || !crate::scene::atom_visible(&mol, i, &settings) {
                             continue;
                         }
                         let Some(galley) = galleys.get(i) else {
                             continue;
                         };
                         if let Ok(screen_px) = cam_comp.world_to_viewport(cam_xform, p_world) {
-                            let pos = egui::pos2(screen_px.x / scale, screen_px.y / scale);
+                            let pos = egui::pos2(screen_px.x, screen_px.y);
                             painter.galley(pos, galley.clone(), egui::Color32::WHITE);
                         }
                     }
@@ -2512,7 +2536,7 @@ pub(crate) fn load_xyz_from_path(
 }
 
 /// Format current `Molecule` as simple XYZ lines: "Sym  x  y  z"
-fn format_xyz_from_molecule(mol: &Molecule) -> String {
+pub(crate) fn format_xyz_from_molecule(mol: &Molecule) -> String {
     let mut out = String::new();
     for (sym, p) in mol.atoms.iter().zip(mol.pos.iter()) {
         out.push_str(&format!(

@@ -424,6 +424,9 @@ impl Snapshot {
             .restore_archive(self.frequencies);
         world.insert_resource(self.spectrum);
         world.insert_resource(orbitals);
+        // The text log and any conversion task belong to the previous
+        // session. The embedded frequency data above is self-contained.
+        world.insert_resource(crate::orca_output_ui::Panel::default());
         world.insert_resource(self.layout);
         world.insert_resource(crate::molecule_builder::builder_ui::ZMatrixBuilderState::default());
         world.insert_resource(crate::molecule_builder::builder_ui::EditorRotateState::default());

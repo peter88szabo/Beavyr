@@ -1,5 +1,6 @@
 pub mod attach;
 pub mod builder_ui;
+pub(crate) mod coordination;
 pub mod fragments;
 pub mod custom_fragments;
 pub mod export;

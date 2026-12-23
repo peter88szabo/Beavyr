@@ -1,6 +1,8 @@
 use bevy::prelude::*;
 use bevy_egui::egui;
 
+#[path = "atom_adjustment.rs"]
+mod atom_adjustment;
 #[path = "editor_panel.rs"]
 mod editor_panel;
 pub(crate) use editor_panel::{editor_docked, restore_editor_docking, take_close_request};
@@ -435,7 +437,9 @@ pub struct EditorRotateState {
     /// change which atoms are moving halfway through the drag.
     pub base_bonds: Vec<(usize, usize, f32)>,
     pub active: bool,                    // capture 3D clicks when true
-    pub picks: Vec<usize>,               // [A, B, side-indicator (any atom on that side)]
+    // [A, B, side indicator]. For a placed atom: [host, new atom, angle
+    // reference], with the host repeated when there is no other atom.
+    pub picks: Vec<usize>,
     pub chosen_side: Option<RotateSide>, // inferred from 3rd pick
     pub status: Option<String>,          // selection or topology feedback
     pub angle_deg: f32,                  // degrees
@@ -580,7 +584,7 @@ pub struct ZMatrixBuilderState {
     pub hydrogen_state: super::hydrogens::HydrogenState,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct ZAtomEditRow {
     pub symbol: String,
     pub bond_ref: String,
@@ -749,24 +753,63 @@ fn add_fragment_to_zmat(
     angle_deg: f64,
     _dihedral_deg: f64,
 ) -> (Vec<usize>, Option<f32>) {
-    let (_n, symbols, coords) = parse_xyz_angstrom(fragment_xyz);
-    let frag_coords: Vec<Vec3> = coords
-        .into_iter()
-        .map(|v| Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32))
-        .collect();
-    let frag_atoms = build_fragment_zmat(&symbols, &frag_coords);
-    if frag_atoms.is_empty() {
+    let mut coords = zmat2xyz::zmat_to_xyz(zmat);
+    let fragment = FragmentGeometry::new(fragment_xyz, None);
+    append_fragment(zmat, &mut coords, &fragment, connector_refs, bond_len, angle_deg)
+}
+
+/// Geometry, donor direction and explicit ligand bonds in the same order
+/// as the Z-matrix. The original XYZ order can differ for e.g. pyridine.
+struct FragmentGeometry {
+    atoms: Vec<ZAtom>,
+    local: Vec<Vec3>,
+    open: Vec3,
+    bonds: Option<Vec<(usize, usize, u8)>>,
+}
+
+impl FragmentGeometry {
+    fn new(xyz: &str, ligand: Option<&super::coordination::Ligand>) -> Self {
+        let (_, symbols, coords) = parse_xyz_angstrom(xyz);
+        let coords: Vec<_> = coords.into_iter()
+            .map(|v| Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32))
+            .collect();
+        let atoms = build_fragment_zmat(&symbols, &coords);
+        let order = fragment_atom_order(&symbols, &coords);
+        let local: Vec<_> = order.iter().map(|&i| coords[i]).collect();
+        let bonds = ligand.map(|ligand| {
+            let mut index = vec![0; order.len()];
+            for (i, &original) in order.iter().enumerate() {
+                index[original] = i;
+            }
+            ligand.bonds.iter().map(|&(i,j,b)| (index[i], index[j], b)).collect()
+        });
+        let open = if ligand.is_some() || atoms.is_empty() {
+            -Vec3::Z
+        } else {
+            let rest: Vec<_> = atoms[1..].iter().map(|a| a.symbol.as_str()).collect();
+            attach::fragment_open_valence(&local, &atoms[0].symbol, &rest)
+        };
+        Self { atoms, local, open, bonds }
+    }
+}
+
+/// Keep the displayed host in its original Cartesian frame. Rebuilding the
+/// entire structure from a Z-matrix also loses orientation for small hosts
+/// and for linear runs of reference atoms.
+fn append_fragment(
+    zmat: &mut Vec<ZAtom>,
+    host_coords: &mut Vec<Vec3>,
+    fragment: &FragmentGeometry,
+    connector_refs: Option<(usize, Option<usize>, Option<usize>)>,
+    bond_len: f64,
+    angle_deg: f64,
+) -> (Vec<usize>, Option<f32>) {
+    if fragment.atoms.is_empty() {
         return (Vec::new(), None);
     }
-
-    // `build_fragment_zmat` reorders atoms, so the local coordinates must be
-    // permuted the same way or every derived value refers to the wrong atom.
-    let order = fragment_atom_order(&symbols, &frag_coords);
-    let local: Vec<Vec3> = order.iter().map(|&i| frag_coords[i]).collect();
-
     let offset = zmat.len();
-    let positions: Vec<usize> = (0..frag_atoms.len()).map(|i| offset + i).collect();
-    let mut atoms = frag_atoms;
+    let positions: Vec<usize> = (offset..offset + fragment.atoms.len()).collect();
+    let mut atoms = fragment.atoms.clone();
 
     let Some((attach, angle_ref, dihedral_ref)) = connector_refs else {
         // Standalone fragment: only its internal references need shifting.
@@ -795,7 +838,7 @@ fn add_fragment_to_zmat(
     zmat.extend(atoms);
 
     let clearance =
-        place_and_derive_fragment(zmat, &positions, attach, &local, bond_len, angle_deg);
+        place_and_derive_fragment(zmat, host_coords, &positions, attach, fragment, bond_len, angle_deg);
     (positions, Some(clearance))
 }
 
@@ -804,7 +847,7 @@ fn add_fragment_to_zmat(
 /// at `positions[0]`), and bake the result into every fragment row's
 /// bond_len/angle_deg/dihedral_deg.
 ///
-/// `local` is the fragment's own Cartesian shape (same order as `positions`,
+/// `fragment.local` is the fragment's Cartesian shape (same order as `positions`,
 /// connector first). `attach` is the host atom the fragment bonds to;
 /// `bond_len` is the fixed connector-to-host distance; `base_angle_deg` seeds
 /// the angle search.
@@ -821,37 +864,20 @@ fn add_fragment_to_zmat(
 /// the fragment's original angle/dihedral numbers is what avoids that.
 fn place_and_derive_fragment(
     zmat: &mut [ZAtom],
+    host_coords: &mut Vec<Vec3>,
     positions: &[usize],
     attach: usize,
-    local: &[Vec3],
+    fragment: &FragmentGeometry,
     bond_len: f64,
     base_angle_deg: f64,
 ) -> f32 {
-    let host_coords = zmat2xyz::zmat_to_xyz(zmat);
-    // The fragment's own rows are present in `zmat` for both callers (the
-    // Replace path splices before calling this; the Connect path now does
-    // too, so the two share one code path). Their positions in `host_coords`
-    // are whatever the fragment's original, meaningless angle/dihedral
-    // placeholders produced -- exactly the values this function exists to
-    // replace -- so they must never be treated as real obstacles the search
-    // is trying to clear.
-    let mut ignore = attach::attachment_partners(zmat, attach);
-    ignore.extend_from_slice(positions);
+    let ignore = attach::attachment_partners(zmat, attach);
 
     let connector = positions[0];
     let attach_pos = host_coords.get(attach).copied().unwrap_or(Vec3::ZERO);
 
-    // The connector's own "missing" direction, from its actual bonded local
-    // neighbours -- not from every atom in the fragment, which for a
-    // multi-atom fragment like -CH=CH2 would wrongly include the terminal
-    // =CH2's own hydrogens (two bonds from the connector) as if they were its
-    // direct substituents. Computed once: it depends only on the fragment's
-    // fixed local shape, not on anything being searched over below.
-    let local_symbols: Vec<&str> = positions[1..]
-        .iter()
-        .map(|&i| zmat[i].symbol.as_str())
-        .collect();
-    let open = attach::fragment_open_valence(local, &zmat[connector].symbol, &local_symbols);
+    let local = &fragment.local;
+    let open = fragment.open;
 
     // What is the attachment atom's own valence already telling us?  Two
     // existing bonded neighbours at ~120 degrees, or three at ~109.47,
@@ -861,7 +887,7 @@ fn place_and_derive_fragment(
     // out flat instead of merely clash-free: clearance alone has no opinion
     // about planarity, since plenty of non-planar orientations have plenty of
     // room.
-    let real_neighbors = attach::host_bonded_neighbors(zmat, &host_coords, attach, positions);
+    let real_neighbors = attach::host_bonded_neighbors(zmat, host_coords, attach, positions);
     let neighbor_positions: Vec<Vec3> = real_neighbors
         .iter()
         .filter_map(|&i| host_coords.get(i).copied())
@@ -878,6 +904,9 @@ fn place_and_derive_fragment(
     // Bond length is the actual chemical signal, so it -- not the angle
     // tolerance -- is what has to carry this distinction.
     let bond_ratio = |neighbor: usize, position: Vec3| -> Option<f32> {
+        if zmat[neighbor].symbol == "H" {
+            return None;
+        }
         let single_bond_length = covalent_radius_angstrom(&zmat[attach].symbol)
             + covalent_radius_angstrom(&zmat[neighbor].symbol);
         (single_bond_length > 0.0).then(|| attach_pos.distance(position) / single_bond_length)
@@ -907,6 +936,11 @@ fn place_and_derive_fragment(
             return None;
         }
         let (&single, &only_neighbor) = (&real_neighbors[0], &neighbor_positions[0]);
+        // The H radius used for bond detection is deliberately generous.
+        // A normal O–H bond can look like a triple bond by that ratio.
+        if zmat[single].symbol == "H" {
+            return None;
+        }
         let single_bond_length = covalent_radius_angstrom(&zmat[attach].symbol)
             + covalent_radius_angstrom(&zmat[single].symbol);
         attach::linear_direction_for_multiple_bond(attach_pos, only_neighbor, single_bond_length)
@@ -935,7 +969,7 @@ fn place_and_derive_fragment(
             .map(|direction| {
                 let origin = attach_pos + direction * bond_len as f32;
                 let placed = attach::place_fragment(local, open, origin, direction, 0.0);
-                let clearance = attach::clearance_against(&placed, &host_coords, &ignore);
+                let clearance = attach::clearance_against(&placed, host_coords, &ignore);
                 (clearance, direction)
             })
             .max_by(|a, b| a.0.total_cmp(&b.0))
@@ -980,7 +1014,7 @@ fn place_and_derive_fragment(
         for spin_step in 0..spin_steps {
             let spin = spin_step as f32 * (360.0 / spin_steps as f32);
             let placed = attach::place_fragment(local, open, origin, direction, spin);
-            let clearance = attach::clearance_against(&placed, &host_coords, &ignore);
+            let clearance = attach::clearance_against(&placed, host_coords, &ignore);
 
             let score = match (attach_plane_normal, fragment_plane_normal) {
                 (Some(host_normal), Some(frag_local_normal)) => {
@@ -1062,7 +1096,7 @@ fn place_and_derive_fragment(
                             let spin = spin_step as f32 * 30.0;
                             let placed = attach::place_fragment(local, open, origin, direction, spin);
                             let clearance =
-                                attach::clearance_against(&placed, &host_coords, &ignore);
+                                attach::clearance_against(&placed, host_coords, &ignore);
                             if best.as_ref().is_none_or(|(score, _)| clearance > *score) {
                                 best = Some((clearance, placed));
                             }
@@ -1085,29 +1119,16 @@ fn place_and_derive_fragment(
                 };
                 let origin = attach_pos + direction * bond_len as f32;
                 let placed = attach::place_fragment(local, open, origin, direction, 0.0);
-                let clearance = attach::clearance_against(&placed, &host_coords, &ignore);
+                let clearance = attach::clearance_against(&placed, host_coords, &ignore);
                 best = Some((clearance, placed));
             }
         }
         best.expect("at least one placement is always tried")
     };
 
-    // Measure the internal coordinates off the chosen placement.  `combined`
-    // must end up with `placed[k]` at index `positions[k]` regardless of
-    // whether those slots already existed in `host_coords` (the Replace path
-    // splices the fragment into `zmat` before this runs, so they do, holding
-    // the meaningless placeholder positions described above) or not yet
-    // existed (the Connect path, where they are new rows) -- so the fragment
-    // slots are written after resizing rather than blindly appended.
-    let mut combined = host_coords;
-    let required_len = positions.iter().copied().max().map_or(0, |m| m + 1);
-    if combined.len() < required_len {
-        combined.resize(required_len, Vec3::ZERO);
-    }
-    for (&index, &p) in positions.iter().zip(&placed) {
-        combined[index] = p;
-    }
-    attach::derive_internals(&combined, zmat, positions);
+    debug_assert_eq!(host_coords.len(), connector);
+    host_coords.extend(placed);
+    attach::derive_internals(host_coords, zmat, positions);
     zmat[connector].bond_len = bond_len;
 
     clearance
@@ -1261,6 +1282,9 @@ fn find_selected_fragment(state: &ZMatrixBuilderState) -> Option<ChosenFragment>
 }
 
 fn find_fragment(name: &str) -> Option<ChosenFragment> {
+    if let Some(ligand) = super::coordination::ligand(name) {
+        return Some(ChosenFragment { xyz: ligand.xyz.to_owned() });
+    }
     if let Some(symbol) = name.strip_prefix("Atom: ") {
         let symbol = symbol.trim();
         if symbol.is_empty() {
@@ -1310,7 +1334,15 @@ fn apply_zmat_edits(
     }
 
     let mut next = Vec::with_capacity(zmat_state.edit_rows.len());
+    let mut first_change = zmat_state.edit_rows.len();
     for (i, row) in zmat_state.edit_rows.iter().enumerate() {
+        if let Some(old) = zmat_state.zmat.get(i) {
+            if &ZAtomEditRow::from_atom(old, i) == row {
+                next.push(old.clone());
+                continue;
+            }
+        }
+        first_change = first_change.min(i);
         let symbol = row.symbol.trim();
         if symbol.is_empty() {
             zmat_state.last_error = Some(format!("Row {}: missing atom symbol.", i + 1));
@@ -1453,8 +1485,9 @@ fn apply_zmat_edits(
         next.push(atom);
     }
 
+    let coords = zmat2xyz::rebuild_in_frame(&next, &mol.pos, first_change);
     zmat_state.zmat = next;
-    let coords = zmat2xyz::zmat_to_xyz(&zmat_state.zmat);
+    zmat_state.placed_editor = EditorRotateState::default();
     mol.atoms = zmat_state
         .zmat
         .iter()
@@ -1658,6 +1691,9 @@ fn auto_placement(
             (Some(p), Some(i)) => (p, i),
             _ => return None,
         };
+        if zmat[only_index].symbol == "H" {
+            return None;
+        }
         let single = covalent_radius_angstrom(host_symbol)
             + covalent_radius_angstrom(&zmat.get(only_index)?.symbol);
         (neighbor_positions.len() == 1)
@@ -1710,7 +1746,9 @@ fn commit_add_atom_auto(
     if symbol == "H" {
         match super::hydrogens::append_smart_hydrogen(mol, host) {
             Ok(()) => {
-                zmat_state.zmat = super::hydrogens::builder_zmat(mol, mol.atoms.len() - 1);
+                let added = mol.atoms.len() - 1;
+                zmat_state.zmat = super::hydrogens::builder_zmat(mol, added);
+                target_placement(zmat_state, mol, host, vec![added]);
                 mol.recompute_bonds(settings.bond_thresh_scale, settings.hbond_cutoff);
                 settings.geometry_dirty = true;
                 settings.bond_topology_dirty = true;
@@ -1744,17 +1782,16 @@ fn commit_add_atom_auto(
     }
 
     let (angle_ref, dihedral_ref) = attach::host_reference_chain(&zmat_state.zmat, host);
-    let coords = zmat2xyz::zmat_to_xyz(&zmat_state.zmat);
     let (bond_len, angle_deg, dihedral_deg) = auto_placement(
         &zmat_state.zmat,
-        &coords,
+        &mol.pos,
         host,
         &symbol,
         angle_ref,
         dihedral_ref,
     );
 
-    zmat_state.zmat.push(ZAtom {
+    let row = ZAtom {
         symbol,
         bond_ref: Some(host + 1),
         bond_len,
@@ -1762,31 +1799,8 @@ fn commit_add_atom_auto(
         angle_deg,
         dihedral_ref: dihedral_ref.map(|v| v + 1),
         dihedral_deg,
-    });
-
-    let coords = zmat2xyz::zmat_to_xyz(&zmat_state.zmat);
-    if coords.iter().any(|p| !p.is_finite()) {
-        zmat_state.zmat.pop();
-        zmat_state.add_atom_status =
-            Some("That placement gave a non-finite coordinate and was discarded.".to_string());
-        return;
-    }
-
-    mol.atoms = zmat_state
-        .zmat
-        .iter()
-        .map(|atom| atom.symbol.clone())
-        .collect();
-    mol.pos = coords;
-    mol.recompute_bonds(2.0, 3.0);
-    settings.geometry_dirty = true;
-    settings.bond_topology_dirty = true;
-    zmat_state.edit_refresh = true;
-    zmat_state.last_error = None;
-    zmat_state.add_atom_active = false;
-    zmat_state.add_atom_auto = false;
-    zmat_state.add_atom_picks.clear();
-    zmat_state.add_atom_status = None;
+    };
+    append_referenced_atom(zmat_state, mol, settings, row, BondOrder::Single);
 }
 
 /// Adds one click to the armed Add Atom tool's reference list.
@@ -1874,7 +1888,7 @@ fn commit_add_atom_with_refs(
         r_ref,
     );
 
-    zmat_state.zmat.push(ZAtom {
+    let row = ZAtom {
         symbol,
         // Z-matrix references are 1-based.
         bond_ref: Some(bond_ref + 1),
@@ -1883,40 +1897,89 @@ fn commit_add_atom_with_refs(
         angle_deg: zmat_state.new_angle_deg,
         dihedral_ref: picks.get(2).map(|i| i + 1),
         dihedral_deg: zmat_state.new_dihedral_deg,
-    });
+    };
+    append_referenced_atom(zmat_state, mol, settings, row, zmat_state.new_bond_order);
+}
 
-    let coords = zmat2xyz::zmat_to_xyz(&zmat_state.zmat);
-    if coords.iter().any(|p| !p.is_finite()) {
-        // However a non-finite coordinate arises, an atom placed at one is
-        // invisible and poisons every later calculation, so undo rather than
-        // commit it. (Collinear references are *not* such a case:
-        // `zmat_to_xyz` degrades to an arbitrary but finite dihedral plane.)
-        zmat_state.zmat.pop();
-        zmat_state.add_atom_status = Some(
-            "That placement gave a non-finite coordinate and was discarded. \
-             Try different reference atoms."
-                .to_string(),
+fn append_referenced_atom(
+    state: &mut ZMatrixBuilderState,
+    mol: &mut Molecule,
+    settings: &mut MolSettings,
+    row: ZAtom,
+    order: BondOrder,
+) {
+    let Some(position) = atom_adjustment::position(&row, &mol.pos) else {
+        state.add_atom_status = Some(
+            "Cannot place an atom with these values. Try different reference atoms.".into(),
         );
         return;
-    }
+    };
+    let host = row.bond_ref.expect("a placed atom has a host") - 1;
+    let added = mol.atoms.len();
+    mol.atoms.push(row.symbol.clone());
+    mol.pos.push(position);
+    state.zmat.push(row);
+    finish_attachment(mol, settings, host, added, order, None);
+    target_placement(state, mol, host, vec![added]);
+    state.edit_refresh = true;
+    state.last_error = None;
+    state.add_atom_active = false;
+    state.add_atom_auto = false;
+    state.add_atom_picks.clear();
+    state.add_atom_status = None;
+}
 
-    mol.atoms = zmat_state
-        .zmat
-        .iter()
-        .map(|atom| atom.symbol.clone())
-        .collect();
-    mol.pos = coords;
-    mol.recompute_bonds(2.0, 3.0);
+/// Keep existing explicit chemistry (e.g. a peptide or coordination complex)
+/// when adding atoms. Only infer the bonds internal to the new fragment.
+fn finish_attachment(
+    mol: &mut Molecule,
+    settings: &mut MolSettings,
+    host: usize,
+    first: usize,
+    order: BondOrder,
+    bonds: Option<&[(usize, usize, u8)]>,
+) {
+    if let Some(t) = mol.topology.as_mut().filter(|t| t.valid_for(&mol.atoms[..first])) {
+        let residue = t.atoms[host].residue;
+        t.append_atoms(&mol.atoms[first..], residue);
+        t.bonds.push((host, first, match order {
+            BondOrder::Single => 1,
+            BondOrder::Double => 2,
+            BondOrder::Triple => 3,
+        }));
+        if let Some(bonds) = bonds {
+            t.bonds.extend(bonds.iter().map(|&(i,j,b)| (i + first, j + first, b)));
+        } else if mol.atoms.len() > first + 1 {
+            let mut fragment = Molecule::empty();
+            fragment.atoms = mol.atoms[first..].to_vec();
+            fragment.pos = mol.pos[first..].to_vec();
+            fragment.recompute_bonds(settings.bond_thresh_scale, settings.hbond_cutoff);
+            t.bonds.extend(fragment.bonds.iter().map(|&(i, j, _)| (i + first, j + first, 0)));
+        }
+    }
+    mol.recompute_bonds(settings.bond_thresh_scale, settings.hbond_cutoff);
     settings.geometry_dirty = true;
     settings.bond_topology_dirty = true;
-    zmat_state.edit_refresh = true;
-    zmat_state.last_error = None;
+}
 
-    // Disarm: one press of the button adds one atom, so a stray later click
-    // cannot append another.
-    zmat_state.add_atom_active = false;
-    zmat_state.add_atom_picks.clear();
-    zmat_state.add_atom_status = None;
+fn target_placement(
+    state: &mut ZMatrixBuilderState,
+    mol: &Molecule,
+    host: usize,
+    moving: Vec<usize>,
+) {
+    let connector = moving[0];
+    let third = moving.get(1).copied().unwrap_or_else(|| {
+        state.zmat[connector].angle_ref.map_or(host, |i| i - 1)
+    });
+    state.placed_editor = EditorRotateState {
+        picks: vec![host, connector, third],
+        chosen_side: Some(RotateSide::B),
+        moving: Some(moving),
+        session_origin: Some(mol.pos.clone()),
+        ..Default::default()
+    };
+    state.placed_atom_count = mol.atoms.len();
 }
 
 pub fn set_selected_atom(
@@ -1975,43 +2038,43 @@ pub(crate) fn commit_fragment_connect(
     let angle_ref = None;
     let dihedral_ref = None;
 
-    let (_n, symbols, _coords) = parse_xyz_angstrom(&frag.xyz);
-    let connector_symbol = symbols.get(0).cloned().unwrap_or_else(|| "C".to_string());
-    let r_new = covalent_radius_angstrom(&connector_symbol);
+    let fragment = FragmentGeometry::new(&frag.xyz, super::coordination::ligand(&zmat_state.frag_name));
+    let Some(connector) = fragment.atoms.first() else {
+        zmat_state.last_error = Some("The fragment is empty.".into());
+        return;
+    };
+    let connector_symbol = &connector.symbol;
+    let r_new = covalent_radius_angstrom(connector_symbol);
     let r_ref = covalent_radius_angstrom(&mol.atoms[bond_ref]);
     let bond_len = bond_length_for(
-        &connector_symbol,
+        connector_symbol,
         &mol.atoms[bond_ref],
         zmat_state.frag_bond_order,
         r_new,
         r_ref,
     );
 
-    let frag_angle_deg = zmat_state.frag_angle_deg;
-    let frag_dihedral_deg = zmat_state.frag_dihedral_deg;
-    // Placement and the clearance search now happen inside
-    // the splice, in Cartesian space, so the reported score
-    // describes the geometry that was actually adopted.
-    let (fragment_indices, clearance) = add_fragment_to_zmat(
+    let first = mol.atoms.len();
+    let (fragment_indices, clearance) = append_fragment(
         &mut zmat_state.zmat,
-        &frag.xyz,
+        &mut mol.pos,
+        &fragment,
         Some((bond_ref, angle_ref, dihedral_ref)),
         bond_len,
-        frag_angle_deg,
-        frag_dihedral_deg,
+        zmat_state.frag_angle_deg,
     );
+    if fragment_indices.is_empty() || mol.pos[first..].iter().any(|p| !p.is_finite()) {
+        zmat_state.zmat.truncate(first);
+        mol.pos.truncate(first);
+        zmat_state.last_error = Some("The fragment could not be placed.".into());
+        return;
+    }
     zmat_state.frag_scan_score = clearance;
-
-    let coords = zmat2xyz::zmat_to_xyz(&zmat_state.zmat);
-    mol.atoms = zmat_state
-        .zmat
-        .iter()
-        .map(|atom| atom.symbol.clone())
-        .collect();
-    mol.pos = coords;
-    mol.recompute_bonds(2.0, 3.0);
-    settings.geometry_dirty = true;
-    settings.bond_topology_dirty = true;
+    if fragment.bonds.is_some() && mol.topology.is_none() {
+        mol.topology = Some(super::topology::Topology::from_molecule(mol));
+    }
+    mol.atoms.extend(zmat_state.zmat[first..].iter().map(|atom| atom.symbol.clone()));
+    finish_attachment(mol, settings, bond_ref, first, zmat_state.frag_bond_order, fragment.bonds.as_deref());
     zmat_state.last_error = None;
 
     // Nothing stays selected once the fragment is on. Connect only appends
@@ -2021,6 +2084,7 @@ pub(crate) fn commit_fragment_connect(
     // "this is where the last group went" or "this is what the next one will
     // attach to". Clearing it makes the highlight mean one thing.
     set_selected_atom(zmat_state, &mol.atoms, None);
+    zmat_state.selection.atoms.clear();
     zmat_state.edit_refresh = true;
 
     // The editor under the insert buttons now works on what was just put
@@ -2028,19 +2092,7 @@ pub(crate) fn commit_fragment_connect(
     // the fragment's own atoms, taken from the placement rather than worked
     // out from the bonds. For a centred ring the connector is the dummy, so
     // the ring and its centre always move as one piece.
-    if let Some(&connector) = fragment_indices.first() {
-        // The bend needs an atom off the axis to measure against: the first
-        // atom after the connector, or the connector itself for a lone atom,
-        // where there is nothing to bend.
-        let third = fragment_indices.get(1).copied().unwrap_or(connector);
-        let mut editor = EditorRotateState::default();
-        editor.picks = vec![bond_ref, connector, third];
-        editor.chosen_side = Some(RotateSide::B);
-        editor.moving = Some(fragment_indices.clone());
-        editor.session_origin = Some(mol.pos.clone());
-        zmat_state.placed_editor = editor;
-        zmat_state.placed_atom_count = mol.atoms.len();
-    }
+    target_placement(zmat_state, mol, bond_ref, fragment_indices);
 }
 
 /// Replace the selected atom with the fragment named in
@@ -2081,11 +2133,20 @@ fn commit_fragment_replace(
         return;
     }
 
-    // The atom that actually holds the one being replaced, by covalent-radius
-    // distance -- the same test that draws the bonds on screen. Nearest first,
-    // so a bridging atom hands the fragment to its closest partner.
-    let symbols: Vec<&str> = mol.atoms.iter().map(|s| s.as_str()).collect();
-    let Some(&host) = attach::bonded_indices(&symbols, &mol.pos, replace_idx, &[]).first() else {
+    // Explicit bonds can be longer than a covalent-radius cutoff, especially
+    // for a metal centre or after stretching a bond in the placement editor.
+    let host = if let Some(t) = &mol.topology {
+        t.bonds.iter().filter_map(|&(a, b, _)| {
+            if a == replace_idx { Some(b) } else if b == replace_idx { Some(a) } else { None }
+        }).min_by(|&a, &b| {
+            let d = |i| mol.pos[replace_idx].distance_squared(mol.pos[i]);
+            d(a).total_cmp(&d(b))
+        })
+    } else {
+        let symbols: Vec<_> = mol.atoms.iter().map(String::as_str).collect();
+        attach::bonded_indices(&symbols, &mol.pos, replace_idx, &[]).first().copied()
+    };
+    let Some(host) = host else {
         zmat_state.last_error =
             Some("That atom is not bonded to anything, so there is nothing to replace it on."
                 .to_string());
@@ -2096,15 +2157,11 @@ fn commit_fragment_replace(
     // so this snapshot must survive the Connect step's own bookkeeping.
     let snapshot = zmat_state.zmat.clone();
 
-    let mut atoms = mol.atoms.clone();
-    let mut pos = mol.pos.clone();
-    atoms.remove(replace_idx);
-    pos.remove(replace_idx);
+    let before = mol.clone();
+    let direction = (mol.pos[replace_idx] - mol.pos[host]).try_normalize();
+    super::peptide_edit::remove_atoms(mol, &std::collections::HashSet::from([replace_idx]));
     let host = if host > replace_idx { host - 1 } else { host };
-
-    mol.atoms = atoms;
-    mol.pos = pos;
-    mol.recompute_bonds(2.0, 3.0);
+    mol.recompute_bonds(settings.bond_thresh_scale, settings.hbond_cutoff);
     // Rebuilt from the geometry that is left, so no inherited row can carry a
     // reference to the atom that just went away.
     zmat_state.zmat = zmat2xyz::xyz_to_zmat(&mol.atoms, &mol.pos);
@@ -2118,19 +2175,22 @@ fn commit_fragment_replace(
     if zmat_state.last_error.is_some() {
         // Put the structure back rather than leave the atom deleted.
         zmat_state.zmat = snapshot;
-        mol.atoms = zmat_state
-            .zmat
-            .iter()
-            .map(|atom| atom.symbol.clone())
-            .collect();
-        mol.pos = zmat2xyz::zmat_to_xyz(&zmat_state.zmat);
-        mol.recompute_bonds(2.0, 3.0);
+        *mol = before;
         settings.geometry_dirty = true;
         settings.bond_topology_dirty = true;
         set_selected_atom(zmat_state, &mol.atoms, None);
         return;
     }
 
+    // A one-atom substitution keeps the original bond direction. There is
+    // no orientation to optimise within the substituent.
+    if let (Some(atom), Some(direction)) = (zmat_state.placed_editor.placed_atom(), direction) {
+        let i = atom.atom;
+        mol.pos[i] = mol.pos[host] + direction * zmat_state.zmat[i].bond_len as f32;
+        attach::derive_internals(&mol.pos, &mut zmat_state.zmat, &[i]);
+        mol.recompute_bonds(settings.bond_thresh_scale, settings.hbond_cutoff);
+        zmat_state.placed_editor.session_origin = Some(mol.pos.clone());
+    }
     zmat_state.last_frag_snapshot = Some(snapshot);
     zmat_state.frag_undo_visible = true;
     // The atom the user picked no longer exists, so nothing is selected.
@@ -2186,6 +2246,7 @@ pub fn sync_builder_on_structure_load(
     mut evr: MessageReader<MoleculeChanged>,
     mol: Option<Res<Molecule>>,
     mut zmat_state: ResMut<ZMatrixBuilderState>,
+    editor: Option<ResMut<EditorRotateState>>,
 ) {
     let structure_replaced = evr
         .read()
@@ -2222,6 +2283,13 @@ pub fn sync_builder_on_structure_load(
     // belong to anything.
     zmat_state.history.clear();
     zmat_state.placed_editor = EditorRotateState::default();
+    zmat_state.placed_atom_count = 0;
+    zmat_state.add_atom_picks.clear();
+    zmat_state.add_atom_active = false;
+    zmat_state.add_atom_status = None;
+    if let Some(mut editor) = editor {
+        editor.reset();
+    }
     zmat_state.last_error = None;
 }
 
@@ -3137,13 +3205,14 @@ fn current_bend_deg(pos: &[Vec3], a: usize, b: usize, p: usize, side: RotateSide
 
 /// Put the structure back as it stood before the uncommitted edit.
 fn revert_preview(state: &mut EditorRotateState, mol: &mut Molecule, settings: &mut MolSettings) {
-    if let Some(base) = state.base_pos.take() {
+    if let Some(base) = state.base_pos.take().filter(|v| v.len() == mol.atoms.len()) {
         mol.pos = base;
         // Bonds too, not just coordinates: the bond list follows the atoms.
         settings.bond_topology_dirty = true;
     }
     state.base_ref = None;
     state.preview_values = None;
+    state.status = None;
     state.angle_deg = 0.0;
 }
 
@@ -3158,10 +3227,12 @@ fn recompute_preview(
     mol: &mut Molecule,
     settings: &mut MolSettings,
 ) {
-    let Some(base) = state.base_pos.clone() else {
+    let Some(base) = state.base_pos.as_ref() else {
         return;
     };
-    if state.picks.len() < 3 {
+    if state.picks.len() < 3 || base.len() != mol.pos.len()
+        || state.picks.iter().any(|&i| i >= base.len())
+    {
         return;
     }
     let Some(side) = state.chosen_side else {
@@ -3176,7 +3247,28 @@ fn recompute_preview(
     }
     state.preview_values = Some(values);
 
-    let mut coords = base;
+    if let Some(atom) = state.placed_atom() {
+        match atom.preview(base, state) {
+            Some(p) => {
+                state.status = None;
+                if mol.pos[atom.atom] != p {
+                    mol.pos[atom.atom] = p;
+                    settings.bond_topology_dirty = true;
+                }
+            }
+            None => {
+                state.status = Some("Enter a positive length and finite angles.".into());
+                // Never auto-apply the last valid slider preview while the
+                // numeric input shows a different, invalid length.
+                if mol.pos[atom.atom] != base[atom.atom] {
+                    mol.pos[atom.atom] = base[atom.atom];
+                    settings.bond_topology_dirty = true;
+                }
+            }
+        }
+        return;
+    }
+    let mut coords = base.clone();
     let mut failed: Option<&'static str> = None;
 
     if state.angle_deg.abs() > 1.0e-6 {
@@ -3267,6 +3359,12 @@ fn fragment_editor_prepare(
     mol: &mut Molecule,
     settings: &mut MolSettings,
 ) -> bool {
+    if state.session_origin.as_ref().is_some_and(|p| p.len() != mol.atoms.len())
+        || state.base_pos.as_ref().is_some_and(|p| p.len() != mol.atoms.len())
+    {
+        state.reset();
+        return false;
+    }
     // A pick can outlive the atom it named -- a removal renumbers everything --
     // so every index is checked before it indexes.
     let in_range = state.picks.len() >= 3 && state.picks.iter().all(|&i| i < mol.pos.len());
@@ -3295,7 +3393,10 @@ fn fragment_editor_prepare(
             state.angle_deg = 0.0;
             state.base_axis_len = mol.pos[a].distance(mol.pos[b]);
             state.axis_len_target = state.base_axis_len;
-            state.base_bend_deg = current_bend_deg(&mol.pos, a, b, p, key.3);
+            state.base_bend_deg = match state.placed_atom() {
+                Some(atom) => atom.starting_angle(&mol.pos),
+                None => current_bend_deg(&mol.pos, a, b, p, key.3),
+            };
             state.bend_angle_deg = state.base_bend_deg;
         }
     } else if state.base_pos.is_some() {
@@ -3314,8 +3415,16 @@ fn fragment_editor_form(
 ) -> EditorActions {
     let mut actions = EditorActions::default();
 
-    match source {
-        AxisSource::Picked => {
+    let atom = state.placed_atom();
+    match (source, &atom) {
+        (_, Some(atom)) => {
+            let bond = format!("Atom {} attached to {}", atom.atom + 1, atom.host + 1);
+            ui.small(match atom.reference {
+                Some(r) => format!("{bond} · angle from atom {}", r + 1),
+                None => format!("{bond} · tilt and rotate at the host"),
+            });
+        }
+        (AxisSource::Picked, None) => {
             ui.horizontal(|ui| {
                 if ui
                     .button(if state.active { "Stop picking" } else { "Pick atoms" })
@@ -3359,7 +3468,7 @@ fn fragment_editor_form(
                 _ => ui.weak("All three picked. The structure follows the sliders."),
             };
         }
-        AxisSource::JustPlaced => {
+        (AxisSource::JustPlaced, None) => {
             if let (Some(a), Some(b)) = (state.picks.first(), state.picks.get(1)) {
                 ui.label(
                     egui::RichText::new(format!(
@@ -3384,12 +3493,27 @@ fn fragment_editor_form(
     }
 
     ui.add_space(6.0);
-    // Two scales. The slider keeps a small one, up to twice the starting
-    // length, so a drag gives fine control. The number in its box is not
-    // limited at all: any value typed there is used as it is, however large,
-    // and negative too.
+    // Keep fine control up to twice the starting distance. Users can
+    // type a longer length than the slider range.
     let max_len = (state.base_axis_len * 2.0).max(0.5);
     ui.add_enabled_ui(ready, |ui| {
+        if let Some(atom) = &atom {
+            ui.add(
+                egui::Slider::new(&mut state.axis_len_target, 0.1..=max_len)
+                    .clamping(egui::SliderClamping::Never)
+                    .min_decimals(3)
+                    .text("Bond length (Å)"),
+            );
+            ui.add(
+                egui::Slider::new(&mut state.bend_angle_deg, 0.0..=180.0)
+                    .text(if atom.reference.is_some() { "Bond angle (°)" } else { "Tilt (°)" }),
+            );
+            ui.add(
+                egui::Slider::new(&mut state.angle_deg, -180.0..=180.0)
+                    .text("Rotate (°)"),
+            ).on_hover_text("Turn the new bond around the reference axis. For a linear bond, change the angle first.");
+            return;
+        }
         ui.add(
             egui::Slider::new(&mut state.angle_deg, -180.0..=180.0)
                 .text("Rotate about axis (\u{b0})"),
@@ -3408,8 +3532,8 @@ fn fragment_editor_form(
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
         actions.apply = ui
-            .add_enabled(ready, egui::Button::new("Apply"))
-            .on_disabled_hover_text("Pick an axis and a side first.")
+            .add_enabled(ready && state.status.is_none(), egui::Button::new("Apply"))
+            .on_disabled_hover_text(state.status.as_deref().unwrap_or("Pick an axis and a side first."))
             .clicked();
         actions.cancel = ui
             .add_enabled(state.base_pos.is_some(), egui::Button::new("Cancel"))
@@ -3480,16 +3604,23 @@ fn fragment_editor_finish(
     source: AxisSource,
 ) {
     if actions.apply {
+        if state.placed_atom().is_some() {
+            recompute_preview(state, mol, settings);
+            if state.status.is_some() {
+                return;
+            }
+        }
         // What is on screen already *is* the result, so committing it is only
         // a matter of stopping treating it as provisional. The base goes to
         // the builder's one history, which is where Undo lives: the editor
         // keeping its own would put us back where this redesign started.
-        if let Some(base) = state.base_pos.take() {
-            let zmat = zmat_state.zmat.clone();
+        if let Some(base) = state.base_pos.take().filter(|p| p != &mol.pos && p.len() == mol.atoms.len()) {
+            let name = if state.placed_atom().is_some() { "moved an atom" } else { "moved a fragment" };
             zmat_state
                 .history
-                .record("moved a fragment", &mol.atoms, &base, &zmat);
+                .record(name, &mol.atoms, &base, &zmat_state.zmat);
             zmat_state.history.set_last_topology(mol.topology.clone());
+            sync_adjusted_geometry(zmat_state, mol);
         }
         state.base_ref = None;
         state.preview_values = None;
@@ -3505,9 +3636,12 @@ fn fragment_editor_finish(
         // Applies ago that was. Recorded first, so the builder's Undo can
         // take the restore itself back if it was a mistake.
         revert_preview(state, mol, settings);
-        if let Some(origin) = state.session_origin.clone() {
-            record_step(zmat_state, mol, "restored the fragment");
+        if let Some(origin) = state.session_origin.clone().filter(|v| v.len() == mol.atoms.len() && v != &mol.pos) {
+            let label = if state.placed_atom().is_some() { "restored the atom" } else { "restored the fragment" };
+            record_step(zmat_state, mol, label);
             mol.pos = origin;
+            sync_adjusted_geometry(zmat_state, mol);
+            settings.geometry_dirty = true;
             settings.bond_topology_dirty = true;
             state.base_pos = None;
             state.base_ref = None;
@@ -3536,6 +3670,14 @@ fn fragment_editor_finish(
     }
 
     recompute_preview(state, mol, settings);
+}
+
+fn sync_adjusted_geometry(state: &mut ZMatrixBuilderState, mol: &Molecule) {
+    // Keep picked references, including the ones that other atoms measure
+    // from a moved atom. Imported rows may have a different reference order.
+    let indices: Vec<_> = (0..mol.pos.len()).collect();
+    attach::derive_internals(&mol.pos, &mut state.zmat, &indices);
+    state.edit_refresh = true;
 }
 
 /// The fragment editor, in its own window, on three picked atoms.
@@ -3568,6 +3710,11 @@ fn fragment_editor_window(
     }
 
     let ready = fragment_editor_prepare(state, mol, settings);
+    let source = if state.placed_atom().is_some() {
+        AxisSource::JustPlaced
+    } else {
+        AxisSource::Picked
+    };
 
     let mut open = state.window_open;
     let mut actions = EditorActions::default();
@@ -3579,7 +3726,7 @@ fn fragment_editor_window(
         .vscroll(true)
         .show(ctx, |ui| {
             let was_picking = state.active;
-            actions = fragment_editor_form(ui, state, ready, AxisSource::Picked);
+            actions = fragment_editor_form(ui, state, ready, source);
             if state.active && !was_picking {
                 zmat_state.selection.atoms.clear();
                 set_selected_atom(zmat_state, &mol.atoms, None);
@@ -3587,7 +3734,7 @@ fn fragment_editor_window(
         });
     state.window_open = open;
 
-    fragment_editor_finish(actions, state, zmat_state, mol, settings, AxisSource::Picked);
+    fragment_editor_finish(actions, state, zmat_state, mol, settings, source);
 }
 
 /// The same editor, under the insert buttons, for the fragment just placed.
@@ -3617,7 +3764,8 @@ fn placed_fragment_editor(
 
     ui.add_space(6.0);
     ui.separator();
-    ui.label(egui::RichText::new("Newly Placed Fragment").size(14.0).strong());
+    let title = if editor.placed_atom().is_some() { "Newly Placed Atom" } else { "Newly Placed Fragment" };
+    ui.label(egui::RichText::new(title).size(14.0).strong());
     let actions = fragment_editor_form(ui, &mut editor, ready, AxisSource::JustPlaced);
     fragment_editor_finish(actions, &mut editor, zmat_state, mol, settings, AxisSource::JustPlaced);
 

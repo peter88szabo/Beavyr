@@ -40,6 +40,8 @@ pub enum FileKind {
     Protein,
     /// An ORCA `.hess`, or a Gaussian log with frequencies in it.
     Hessian,
+    /// An ORCA job, including jobs that stopped before producing a geometry.
+    OrcaOutput,
     /// Orbitals and a basis set.
     Molden,
     /// An ORCA Cartesian gradient.
@@ -58,7 +60,7 @@ impl FileKind {
     /// The window to open once a file of this kind has loaded, if any.
     pub fn window(self) -> Option<Tab> {
         match self {
-            FileKind::Xyz | FileKind::Protein => Some(Tab::Structure),
+            FileKind::Xyz | FileKind::Protein | FileKind::OrcaOutput => Some(Tab::Structure),
             FileKind::Hessian | FileKind::Engrad => Some(Tab::Vibrations),
             FileKind::Molden => Some(Tab::Surface),
             FileKind::TdDft => Some(Tab::UvVis),
@@ -105,12 +107,14 @@ pub fn classify(path: &Path, head: &str) -> FileKind {
 
 /// The ambiguous half: an `.out` or a `.log` could come from anywhere.
 ///
-/// A Gaussian frequency job and an ORCA excited-state job cannot both match:
-/// an ORCA `Freq` output carries no force constants at all -- those live in the
-/// companion `.hess` -- so there is no file that is both.
+/// The ORCA loader also forwards excited states to UV/Vis and finished
+/// modes to Vibrations. A single output can provide all three views.
 fn classify_output(head: &str) -> FileKind {
     if crate::qchem_interfaces::gaussian_log::is_gaussian_log(head) {
         return FileKind::Hessian;
+    }
+    if crate::qchem_interfaces::orca_output::is_orca_output(head) {
+        return FileKind::OrcaOutput;
     }
     if has_excited_states(head) {
         return FileKind::TdDft;
@@ -123,7 +127,7 @@ fn classify_output(head: &str) -> FileKind {
 /// Only a hint: the real answer is whether the parser succeeds, and the caller
 /// reports that. This exists to route the file to the right parser, not to
 /// promise the parse will work.
-fn has_excited_states(head: &str) -> bool {
+pub(crate) fn has_excited_states(head: &str) -> bool {
     head.lines().any(|line| {
         let line = line.trim().to_ascii_uppercase();
         if line.starts_with("ABSORPTION SPECTRUM")
@@ -159,7 +163,7 @@ fn has_excited_states(head: &str) -> bool {
 /// the question by itself -- so nothing else is opened. An unreadable file
 /// gives an empty string rather than an error: a binary `.gbw` is not a parse
 /// failure worth reporting, it is simply not one of ours.
-fn sniff(path: &Path) -> String {
+pub(crate) fn sniff(path: &Path) -> String {
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -221,8 +225,8 @@ Files are recognised by their extension:
     .hess           an ORCA Hessian -- frequencies are analysed on opening
     .molden         orbitals and basis set
     .engrad         an ORCA gradient, for the reaction-path projection
-    .out, .log      looked inside: a Gaussian frequency job, or an
-                    excited-state calculation
+    .out, .log      ORCA results (geometry, status, warnings, frequencies,
+                    UV/Vis), Gaussian frequencies or excited states
 
 Several files may be given at once and each is loaded into its own tool. Where
 more than one carries a geometry, the last one named is the structure left on
@@ -266,6 +270,7 @@ type LoadTargets<'w> = (
     ResMut<'w, crate::qchem_interfaces::xtb_freq::XtbFrequencyTask>,
     ResMut<'w, crate::uvvis::UvVisState>,
     ResMut<'w, crate::structure_history::StructureHistory>,
+    ResMut<'w, crate::orca_output_ui::Panel>,
 );
 
 /// Load whatever was named on the command line, once, at startup.
@@ -293,7 +298,7 @@ pub fn load_command_line_files(
         return;
     }
 
-    let (xyz_buf, traj, orbitals, freq_panel, freq_task, uvvis, history) = &mut targets;
+    let (xyz_buf, traj, orbitals, freq_panel, freq_task, uvvis, history, orca) = &mut targets;
 
     // An .engrad only means something against a Hessian, and the Hessian may
     // be named after it on the command line. Hold gradients back and apply
@@ -312,8 +317,35 @@ pub fn load_command_line_files(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
 
-        let previous = history.before(&mol, traj);
+        let single_tool_structure = matches!(kind, FileKind::Xyz | FileKind::Protein | FileKind::Molden | FileKind::Hessian);
+        let previous = if single_tool_structure { history.before(&mol, traj) } else { None };
         let loaded = match kind {
+            FileKind::OrcaOutput => {
+                // The combined loader owns the history transition too. A
+                // failed job may be readable without replacing the structure.
+                let targets = crate::orca_output_ui::Targets {
+                    mol: &mut mol,
+                    settings: &mut settings,
+                    camera: &mut cam,
+                    xyz: xyz_buf,
+                    trajectory: traj,
+                    history,
+                    frequencies: freq_panel,
+                    task: freq_task,
+                    uvvis,
+                    layout: &mut layout,
+                };
+                match orca.load(path, targets, &mut ev_changed) {
+                    Ok(summary) => {
+                        report.ok(summary);
+                        true
+                    }
+                    Err(error) => {
+                        report.failed(error);
+                        false
+                    }
+                }
+            }
             FileKind::Xyz | FileKind::Protein => match crate::ui::load_xyz_from_path(
                 path,
                 xyz_buf,
@@ -407,9 +439,7 @@ pub fn load_command_line_files(
 
             FileKind::OutputWithNothingUsable => {
                 report.failed(format!(
-                    "{name}: an output file with no frequencies and no excited states in it. \
-                     An ORCA Freq job keeps its force constants in the companion .hess file, \
-                     not in the .out -- load that instead."
+                    "{name}: no ORCA job, Gaussian frequencies or excited states were recognised."
                 ));
                 false
             }
@@ -423,7 +453,7 @@ pub fn load_command_line_files(
         };
 
         if loaded {
-            if matches!(kind, FileKind::Xyz | FileKind::Protein | FileKind::Molden | FileKind::Hessian) {
+            if single_tool_structure {
                 if !matches!(kind, FileKind::Xyz | FileKind::Protein) {
                     traj.clear_for_structure();
                 }
@@ -502,9 +532,9 @@ mod tests {
     }
 
     #[test]
-    fn an_output_with_an_absorption_spectrum_goes_to_uv_vis() {
+    fn orca_owns_its_whole_job_and_other_spectra_go_to_uv_vis() {
         let head = "* O   R   C   A *\n-----------------\nABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS\n";
-        assert_eq!(kind_of("exc.out", head), FileKind::TdDft);
+        assert_eq!(kind_of("exc.out", head), FileKind::OrcaOutput);
 
         // Psi4 and PySCF both write "Excited State" per root, in their own
         // case and with no shared banner above it, so the marker list has to
@@ -515,12 +545,11 @@ mod tests {
         assert_eq!(kind_of("pyscf.log", pyscf), FileKind::TdDft);
     }
 
-    /// The case that matters most: an ORCA Freq output has no force constants
-    /// in it at all. Saying so beats opening nothing.
     #[test]
-    fn an_output_with_neither_is_reported_rather_than_guessed() {
+    fn even_an_incomplete_orca_output_has_a_status_to_report() {
         let head = "* O   R   C   A *\n\nSCF converged.\nTOTAL SCF ENERGY  -76.4\n";
-        assert_eq!(kind_of("scf.out", head), FileKind::OutputWithNothingUsable);
+        assert_eq!(kind_of("scf.out", head), FileKind::OrcaOutput);
+        assert_eq!(kind_of("scf.LOG", head), FileKind::OrcaOutput);
     }
 
     #[test]
@@ -536,6 +565,7 @@ mod tests {
             FileKind::Xyz,
             FileKind::Hessian,
             FileKind::Molden,
+            FileKind::OrcaOutput,
             FileKind::Engrad,
             FileKind::TdDft,
         ] {
@@ -616,7 +646,9 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let path = root.join("examples/AbsorptionSpectrum/Exc_TPSSh-D4-def2-TZVP_SCMwater_16.out");
         assert!(path.exists());
-        assert_eq!(classify(&path, &sniff(&path)), FileKind::TdDft);
+        let text = sniff(&path);
+        assert_eq!(classify(&path, &text), FileKind::OrcaOutput);
+        assert!(has_excited_states(&text));
     }
 
     #[test]
@@ -631,7 +663,9 @@ mod tests {
         }
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("examples/TS_Gamma-3-6_ZZ-S_11.out");
-        assert_eq!(classify(&path, &sniff(&path)), FileKind::OutputWithNothingUsable);
+        let text = sniff(&path);
+        assert_eq!(classify(&path, &text), FileKind::OrcaOutput);
+        assert!(!has_excited_states(&text));
     }
 
     #[test]

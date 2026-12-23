@@ -25,6 +25,7 @@ mod orientation;
 mod numerics;
 mod optimizer;
 mod orbitals;
+mod orca_output_ui;
 mod trajectory_wavefunctions;
 mod polarizability;
 mod surface_controls;
@@ -214,6 +215,7 @@ fn main() {
         .init_resource::<qchem_interfaces::xtb_optimize::XtbPanelState>()
         .init_resource::<qchem_interfaces::xtb_freq::XtbFrequencyTask>()
         .init_resource::<qchem_interfaces::xtb_freq::XtbFreqPanelState>()
+        .init_resource::<orca_output_ui::Panel>()
         // structure comparison (RMSD / Kabsch)
         .init_resource::<rmsd::RmsdState>()
         .init_resource::<qchem_panel::QcPanelState>()

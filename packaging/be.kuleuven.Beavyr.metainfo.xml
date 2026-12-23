@@ -25,7 +25,7 @@
       <li>Thermochemistry using Grimme's quasi-RRHO treatment of low-lying modes</li>
       <li>IR and UV-Vis spectra, broadened and exportable</li>
       <li>Molecular orbitals, electron density and spin density as isosurfaces from a Molden file</li>
-      <li>Read ORCA Hessians and gradients, and Gaussian frequency output</li>
+      <li>Read ORCA job output, Hessians and gradients, and Gaussian frequency output</li>
       <li>RMSD and Kabsch superposition between structures or trajectory frames</li>
     </ul>
     <p>

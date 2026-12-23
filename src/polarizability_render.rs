@@ -89,7 +89,6 @@ fn labels(
     mol: Res<crate::molecule::Molecule>,
     traj: Res<TrajectoryState>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::scene::MainCamera>>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     regions: Res<crate::ui::UiPanelRegions>,
     builder: Res<crate::molecule_builder::builder_ui::ZMatrixBuilderState>,
 ) {
@@ -99,8 +98,8 @@ fn labels(
     let Some(values) = state.current(&mol, &traj) else {
         return;
     };
-    let (Ok(ctx), Ok((camera, transform)), Ok(window)) =
-        (contexts.ctx_mut(), cameras.single(), windows.single())
+    let (Ok(ctx), Ok((camera, transform))) =
+        (contexts.ctx_mut(), cameras.single())
     else {
         return;
     };
@@ -113,7 +112,6 @@ fn labels(
             continue;
         }
         if let Ok(p) = camera.world_to_viewport(transform, position) {
-            let p = p / window.scale_factor() as f32;
             let p = egui::pos2(p.x + 8., p.y - 8.);
             if regions.covers(Vec2::new(p.x, p.y)) {
                 continue;

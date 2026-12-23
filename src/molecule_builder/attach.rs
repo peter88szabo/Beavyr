@@ -467,28 +467,25 @@ pub fn derive_internals(coords: &[Vec3], atoms: &mut [ZAtom], positions: &[usize
     // the actual fragment rows untouched, which looked identical to this
     // function never having run at all.
     for &index in positions {
-        let Some(atom) = atoms.get(index) else {
+        let Some(atom) = atoms.get_mut(index) else {
             continue;
         };
-        let (Some(r1), Some(r2), Some(r3)) = (atom.bond_ref, atom.angle_ref, atom.dihedral_ref)
-        else {
+        // The second and third atoms have no dihedral. They still have a
+        // length and, for the third atom, a real angle to preserve.
+        let point = |r: Option<usize>| coords.get(r?.checked_sub(1)?).copied();
+        let (Some(&p), Some(a)) = (coords.get(index), point(atom.bond_ref)) else {
             continue;
         };
-        let (Some(&p), Some(&a), Some(&b), Some(&c)) = (
-            coords.get(index),
-            coords.get(r1 - 1),
-            coords.get(r2 - 1),
-            coords.get(r3 - 1),
-        ) else {
+        atom.bond_len = p.distance(a) as f64;
+        let Some(b) = point(atom.angle_ref) else {
             continue;
         };
-
-        let bond_len = p.distance(a) as f64;
-        let (angle, dihedral) = internal_from_direction(a, b, c, p - a);
-        let atom = &mut atoms[index];
-        atom.bond_len = bond_len;
+        let c = point(atom.dihedral_ref);
+        let (angle, dihedral) = internal_from_direction(a, b, c.unwrap_or(b), p - a);
         atom.angle_deg = angle;
-        atom.dihedral_deg = dihedral;
+        if c.is_some() {
+            atom.dihedral_deg = dihedral;
+        }
     }
 }
 

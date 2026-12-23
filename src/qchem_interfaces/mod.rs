@@ -12,6 +12,7 @@ pub mod method_ui;
 pub mod orca_engrad;
 pub mod orca_hess;
 pub mod orca_method;
+pub(crate) mod orca_output;
 pub mod orca_run;
 pub mod pyscf_method;
 pub mod pyscf_run;

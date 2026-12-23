@@ -509,7 +509,7 @@ fn spawn_overlay_frame(
             .element_colors
             .get(sym)
             .copied()
-            .unwrap_or(Color::srgb(0.7, 0.7, 0.7));
+            .unwrap_or_else(|| crate::color_schemes::color_for(sym, settings.scheme));
         if alpha < 1.0 {
             let s = color.to_srgba();
             color = Color::srgba(s.red, s.green, s.blue, alpha);

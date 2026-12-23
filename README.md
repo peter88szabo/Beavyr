@@ -42,8 +42,10 @@ number can be open at once, and each keeps its own state.
 
 Load or paste XYZ coordinates through **Structure (XYZ)**, then open
 **Molecule Editor** to edit the structure or build one by adding atoms and
-fragments. Select an atom in the viewer to work on it; the Z-matrix table lets
-you edit bond lengths, angles and dihedrals.
+fragments. With the editor open, click an atom in the 3D view to make it the
+**Active atom** for **Add** or **Replace**. Click the background to deselect.
+Dragging orbits the view. If the editor is waiting for reference picks, finish
+or cancel those picks to return to ordinary selection.
 
 The editor opens as a floating, resizable window. Common elements
 and fragments are one click away; search the fragment library by name or formula.
@@ -52,10 +54,35 @@ and Undo/Redo and the geometry tools stay visible while the library scrolls.
 Drag it wherever you prefer, or choose **Dock** to attach it to the right edge.
 Use **Float** to detach it again.
 
-After attaching or replacing a fragment, the existing **Newly Placed Fragment**
-controls are ready to rotate, stretch and bend it. **Fragment Editor ↗** opens
-the existing tool with that fragment's atoms and attachment axis already set.
-Its controls and Apply/Cancel behavior are unchanged.
+After attaching an atom, **Newly Placed Atom** lets you change its **Bond
+length**, **Bond angle** and **Rotate** value while the rest of the molecule
+stays fixed. With only two atoms, **Tilt** and **Rotate** set the direction
+of the bond. For a linear bond, change the angle before rotating. **Apply**
+keeps the adjustment, **Cancel** discards the preview and **Restore original**
+returns to the initial placement. A subsequent edit keeps the preview as a
+separate undo step. Multi-atom groups have **Newly Placed Fragment** controls.
+**Fragment Editor ↗** opens a separate window with the same target.
+
+#### Coordination complexes
+
+1. In **Molecule Editor → Coordination**, choose a centre element on an empty
+   canvas or select an existing atom. A centre with one neighbour keeps that
+   bond as the first axis.
+2. Choose octahedral, square planar, tetrahedral, trigonal bipyramidal, square
+   pyramidal, trigonal planar or linear geometry. Set the centre-to-site
+   distance in Å and click **Place template**.
+3. Select a blue `X` in the viewer or its numbered button. Pick any element
+   or a ligand and click **Fill site**. **Fill all** fills the remaining sites
+   on that centre in one undoable step. You can also use **Built-in** or
+   **My fragments** to fill a selected site.
+
+The ligand tiles include CO, CN, NH3, H2O, PH3, N2, MeCN, pyridine, linear
+NO, NC, NCS and SCN. Hover over a tile to see the binding atom. For example,
+choose Pt and square planar geometry, then select Cl and **Fill all** to
+build a PtCl4 skeleton. These are idealised starting structures. Choose the
+charge and multiplicity for your calculation. Empty sites are omitted from
+calculation inputs. Save a `.beavyr` project to keep the vacancies, attachment
+points and explicit bonds for later editing.
 
 **Peptide Builder…** opens a separate floating window with 22 amino-acid tiles,
 sequence input, N- or C-terminal growth, protonation choices and a rotatable
@@ -91,9 +118,8 @@ Load or paste XYZ. Edit the coordinates as text and re-apply, or edit the
 molecule directly in 3D. The builder adds and removes atoms, attaches
 fragments with chemistry-aware placement (VSEPR geometry and valency, not just
 a bond vector), sets distances and angles numerically, rotates about a bond,
-and undoes each of those. Sixteen fragments ship with it: `-CH3 -OH -NH2
--Phenyl -Pyrrole -OCH3 -COOH -NO2 -OOH -CCH -CycloPentane -CycloHexane -Cl -Br
--I -SH`.
+and undoes each of those. The built-in library includes organic groups, rings
+and rings with a dummy centre for metal coordination.
 
 A Z-matrix editor works alongside the Cartesian view — build in internal
 coordinates, convert either way.
@@ -474,6 +500,30 @@ use the current trajectory in either pane. Rotate, zoom, pan, fit or align B to
 A, optionally synchronizing rotation/zoom. Alignment can be undone and never
 modifies the molecule in the main editor.
 
+### ORCA output
+
+Open an ORCA `.out` or `.log` from **Structure (XYZ) → Open structure…**,
+**Vibrations → Load Hessian or output…** or the command line. Reading the
+output needs no ORCA installation. The viewer shows the last complete
+Cartesian geometry in Å. **ORCA output** reports termination and geometry
+convergence separately, the last single-point energy, charge, multiplicity,
+warnings and errors when available. Jobs that fail before printing a geometry
+leave the current molecule in place. Use **Search output** to filter the
+numbered lines or **Reload** to read an updated file.
+
+Expand **Printed frequencies** to check ORCA mode numbers, imaginary modes
+and IR intensities. **Open vibrations…** transfers matching modes to the
+vibration tools. Animation requires complete displacement vectors for that
+geometry. Printed frequency scaling is already included. Use the original
+`.hess` for operations that need the force-constant matrix, such as a new
+projection. Excited-state spectra also open in the UV/Vis panel.
+
+For orbitals, place a matching `.molden.input`, `.molden` or `.gbw` beside the
+output with the same base name, or use **Choose .gbw or Molden…** if the
+names differ. **Convert .gbw and show orbitals** uses
+`orca_2mkl` from the configured ORCA installation on a temporary copy. Beavyr
+checks the orbital geometry before displaying the surface.
+
 ### Vibrations
 
 Animate any normal mode at a chosen amplitude and frame rate — the fastest way
@@ -494,7 +544,7 @@ force field for a quick check) or load a Hessian someone else computed.
   with a settable cutoff. The rotational symmetry number must be stated rather
   than guessed; a point-group reference table is built into the panel.
 
-Use **Load Hessian…** to open a supported frequency file, then click
+Use **Load Hessian or output…** to open a supported frequency file, then click
 **Animate** beside a mode to see the corresponding molecular motion.
 **Analysis settings** starts collapsed; expand it to adjust analysis and
 thermochemistry. The mode table highlights the playing mode, and
@@ -813,10 +863,13 @@ followed by the size and detail controls for the selected style. Appearance
 opens **Colors and materials** first; **Atom and bond size**, **Lighting**, and
 **Element visibility** have separate expandable sections.
 
-Colour schemes: CPK, Jmol, VMD, Molden, Molden0, or a custom scheme you name,
-save, and optionally load at startup. Material controls (metallic, roughness,
-reflectance, emissive), an ambient light and a key/fill/rim rig, background
-colour.
+All built-in schemes cover all 118 elements. Jmol uses the
+[Jmol colours](https://jmol.sourceforge.net/jscolors/) for H through Mt
+and Beavyr colours for Ds through Og. CPK, VMD, Molden and Molden0 keep their
+existing colours and use that table for the remaining elements. The element
+list follows the [IUPAC periodic table](https://iupac.org/wp-content/uploads/2022/05/IUPAC_Periodic_Table-04May22.pdf).
+You can name and save a custom scheme, load it at startup and adjust the
+materials, lighting and background colour.
 
 Hydrogen bonds are detected on a distance cutoff and drawn as dashed lines
 with their own colour, thickness and dash geometry.
@@ -849,20 +902,17 @@ beavyr ZZAllyl.xyz            # structure on screen
 beavyr trajectory.xyz         # several frames: trajectory, ready to play
 beavyr water.hess             # frequencies already analysed
 beavyr mo.molden              # orbitals loaded
-beavyr excited.out            # excited states, if the file has any
+beavyr complex.out            # ORCA geometry, job report, frequencies and UV/Vis
 beavyr mol.xyz mo.molden      # several at once, each into its own tool
 beavyr --help                 # the list of formats
 ```
 
-`.xyz`, `.hess`, `.molden` and `.engrad` are recognised by name. `.out` and
-`.log` are written by every program in the field, so those are decided by
-looking inside: a Gaussian banner means frequencies, an absorption block means
-excited states. A file that is neither says so rather than opening nothing —
-an ORCA `Freq` output, in particular, is told that its force constants are in
-the companion `.hess`.
+`.xyz`, `.hess`, `.molden` and `.engrad` are recognised by name. Beavyr
+inspects the contents of `.out` and `.log` files to distinguish ORCA jobs,
+Gaussian frequency logs and other excited-state calculations.
 
 Anything that fails is reported both in the terminal and at the top of the
-Structure panel. Beavyr still opens: a bad argument is not a reason to refuse
+Structure panel. The viewer stays open if a file cannot be loaded.
 
 
 ## File formats
@@ -873,7 +923,7 @@ Structure panel. Beavyr still opens: a bad argument is not a reason to refuse
 | Molden | ✅ orbitals, basis, density | ✅ |
 | ORCA `.hess` | ✅ Hessian, geometry, masses, frequencies, IR | — |
 | ORCA `.engrad` | ✅ Cartesian gradient | — |
-| ORCA output (`.out`) | ✅ excited states | — |
+| ORCA output (`.out`, `.log`) | ✅ geometry, termination, diagnostics, frequencies, normal modes, IR, excited states | — |
 | Gaussian `.log` | ✅ frequencies, IR intensities, normal modes¹ | — |
 | Turbomole `hessian` / `vibspectrum` (xTB) | ✅ | — |
 | Spectra, thermochemistry | — | ✅ `.dat` |

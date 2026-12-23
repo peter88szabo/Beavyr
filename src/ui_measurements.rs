@@ -394,7 +394,6 @@ pub fn distance_labels_overlay(
     builder: Res<crate::molecule_builder::builder_ui::ZMatrixBuilderState>,
     mut contexts: bevy_egui::EguiContexts,
     q_cam: Query<(&Camera, &GlobalTransform), (With<Camera3d>, With<crate::scene::MainCamera>)>,
-    windows: Query<&Window>,
     mol: Option<Res<Molecule>>,
     settings: Option<Res<MolSettings>>,
     measurements: Option<Res<Measurements>>,
@@ -412,9 +411,6 @@ pub fn distance_labels_overlay(
     let Ok((cam, cam_xform)) = q_cam.single() else {
         return;
     };
-    let Ok(window) = windows.single() else {
-        return;
-    };
 
     egui::Area::new(egui::Id::new("measurement_labels_overlay"))
         .movable(false)
@@ -422,7 +418,6 @@ pub fn distance_labels_overlay(
         .order(egui::Order::Tooltip)
         .show(&ctx, |ui| {
             let painter = ui.painter();
-            let scale = window.scale_factor() as f32;
 
             for pair in measurements.pairs.iter().filter(|p| p.visible) {
                 let n = mol.pos.len();
@@ -459,7 +454,7 @@ pub fn distance_labels_overlay(
                 let mid = (a + b) * 0.5;
 
                 if let Ok(screen_px) = cam.world_to_viewport(cam_xform, mid) {
-                    let pos = egui::pos2(screen_px.x / scale, screen_px.y / scale);
+                    let pos = egui::pos2(screen_px.x, screen_px.y);
 
                     let text = format!("{:.3}", pair.distance);
                     let galley = ctx.fonts_mut(|f| {
