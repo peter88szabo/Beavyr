@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Edit this version, then run ./release.sh (Git and Python 3 are required).
-VERSION="0.2.1"
+VERSION="0.8.0"
 REMOTE="origin"
 
 # The existing .github/workflows/release.yml chooses the operating systems:
