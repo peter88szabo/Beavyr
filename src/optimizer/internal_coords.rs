@@ -282,7 +282,7 @@ pub fn analyze_structure(x: &[f64], model: &ConnectivityModel) -> Result<Interna
                     continue;
                 }
                 for &jj in &neigh_j {
-                    if jj == i {
+                    if jj == i || jj == ii {
                         continue;
                     }
                     dihedrals.push([ii, i, j, jj]);
@@ -365,7 +365,7 @@ pub fn internal_coords_from_bonds(nat: usize, bonds_in: &[[usize; 2]]) -> Result
                     continue;
                 }
                 for &jj in &neigh_j {
-                    if jj == i {
+                    if jj == i || jj == ii {
                         continue;
                     }
                     dihedrals.push([ii, i, j, jj]);
@@ -454,10 +454,18 @@ pub fn wilson_b(x: &[f64], ic: &InternalCoords) -> Result<Vec<Vec<f64>>> {
         let u = cross(bc, cd);
         let rt2 = norm2(t);
         let ru2 = norm2(u);
-        let rbc = norm(bc);
-        if rt2 == 0.0 || ru2 == 0.0 || rbc == 0.0 {
+        // A torsion has no well-defined plane at a linear bend. Even rounded
+        // trans sites can yield derivatives of 10^6 or more. Check sin² of
+        // both bends at each geometry, keeping the fixed row numbering.
+        const MIN_SIN_SQUARED: f64 = 1.0e-4;
+        let bc2 = norm2(bc);
+        if a == d
+            || rt2 <= MIN_SIN_SQUARED * norm2(ab) * bc2
+            || ru2 <= MIN_SIN_SQUARED * norm2(cd) * bc2
+        {
             continue;
         }
+        let rbc = bc2.sqrt();
 
         let inc_t = scale(cross(t, bc), 1.0 / (rt2 * rbc));
         let inc_u = scale(cross(u, bc), -1.0 / (ru2 * rbc));
@@ -509,7 +517,9 @@ pub fn bpg_matrix(x: &[f64], ic: &InternalCoords) -> Result<Bpg> {
     }
     let (evals, evecs) = la.eigh(&g_a)?;
     let mut inv_g = vec![vec![0.0f64; nint]; nint];
-    let cutoff = 1e-14_f64;
+    // Keep the null space below the Pulay default cutoff. Inverting numerical
+    // noise below the Jacobi solver's accuracy can amplify a bounded step.
+    let cutoff = 1.0e-7_f64;
     for (k, &lam) in evals.iter().enumerate() {
         if lam <= cutoff {
             continue;
@@ -624,4 +634,58 @@ pub fn unpack_xyz(x: &[f64]) -> Vec<[f64; 3]> {
         out.push(get_atom(x, i));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trans_sites_in_an_octahedron_do_not_define_a_torsion_plane() {
+        // Six donors around a metal and a substituent on the +x donor.
+        let mut points = [
+            [0., 0., 0.],
+            [4., 0., 0.],
+            [-4., 0., 0.],
+            [0., 4., 0.],
+            [0., -4., 0.],
+            [0., 0., 4.],
+            [0., 0., -4.],
+            [5., 2., 0.],
+        ];
+        let mut bonds: Vec<_> = (1..=6).map(|d| [0, d]).collect();
+        bonds.push([1, 7]);
+        let ic = internal_coords_from_bonds(points.len(), &bonds).unwrap();
+        assert_eq!(ic.ndiheds(), 5);
+        for offset in [0., 1e-7, 1e-5] {
+            points[2][1] = offset;
+            let bpg = bpg_matrix(&pack_xyz(&points), &ic).unwrap();
+            let torsions = &bpg.b[ic.nbonds() + ic.nangles()..];
+            assert!(torsions[0].iter().all(|v| *v == 0.));
+            for row in &torsions[1..] {
+                assert!(row.iter().any(|v| v.abs() > 0.01));
+            }
+            assert!(bpg.b.iter().flatten().all(|v| v.abs() <= 1.));
+            let dx = dq_to_dx(&bpg, &vec![0.01; ic.nint()]).unwrap();
+            assert!(dx.iter().all(|v| v.abs() < 0.1));
+        }
+    }
+
+    #[test]
+    fn triangular_contacts_never_generate_repeated_endpoint_torsions() {
+        let explicit = internal_coords_from_bonds(3, &[[0, 1], [1, 2], [2, 0]]).unwrap();
+        let detected = analyze_structure(
+            &[0., 0., 0., 1., 0., 0., 0., 1., 0.],
+            &ConnectivityModel {
+                rcov_disp: vec![1.; 3],
+                kcn: 7.5,
+                facmin: 0.6,
+            },
+        )
+        .unwrap();
+        for ic in [explicit, detected] {
+            assert_eq!(ic.nangles(), 3);
+            assert!(ic.dihedrals.is_empty());
+        }
+    }
 }

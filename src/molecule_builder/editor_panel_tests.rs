@@ -1,5 +1,12 @@
 use super::*;
 
+#[path = "chelate_tests.rs"]
+mod chelate_tests;
+#[path = "crown_tests.rs"]
+mod crown_tests;
+#[path = "sandwich_tests.rs"]
+mod sandwich_tests;
+
 #[test]
 fn peptide_insertion_is_one_undo_step_and_uses_the_unmodified_fragment_editor() {
     use crate::molecule_builder::peptide::{self, End, Recipe};
@@ -870,8 +877,12 @@ fn a_stretched_explicit_bond_still_identifies_the_replacement_host() {
 fn single_atom_bad_length_cannot_apply_a_stale_preview_and_reset_keeps_the_target() {
     let mut f = EditorFixture::new("C 5.2 -1.7 2.4");
     set_selected_atom(&mut f.zmat, &f.mol.atoms, Some(0));
-    choose_atom(&mut f.zmat, "Cl");
-    f.act(Action::Add).unwrap();
+    f.click("Cl");
+    f.click("Add");
+    for _ in 0..3 {
+        f.frame(vec![], [1280.0, 720.0]);
+    }
+    assert_eq!(f.mol.atoms, ["C", "Cl"]);
     let placed = f.mol.pos.clone();
     let state = &mut f.zmat.placed_editor;
     assert!(fragment_editor_prepare(state, &mut f.mol, &mut f.settings));
@@ -883,14 +894,25 @@ fn single_atom_bad_length_cannot_apply_a_stale_preview_and_reset_keeps_the_targe
     assert!(state.status.is_some());
     assert_eq!(f.mol.pos, placed);
     assert!(!commit_placed_preview(&mut f.zmat, &mut f.mol, &mut f.settings));
+    for _ in 0..3 {
+        f.frame(vec![], [1280.0, 720.0]);
+    }
+    let output = f.frame(vec![], [1280.0, 720.0]);
+    assert!(output.shapes.iter().any(|s| {
+        let egui::Shape::Text(text) = &s.shape else { return false };
+        text.galley.text() == "Cancel" && s.clip_rect.contains_rect(
+            egui::Rect::from_min_size(text.pos, text.galley.size())
+        )
+    }), "The invalid length message hid Cancel");
     f.click("Cancel");
+    f.frame(vec![], [1280.0, 720.0]);
     assert!(f.zmat.placed_editor.status.is_none());
     f.zmat.placed_editor.angle_deg = 60.0;
     recompute_preview(&mut f.zmat.placed_editor, &mut f.mol, &mut f.settings);
     assert_ne!(f.mol.pos, placed);
     f.click("Reset");
     assert_eq!(f.mol.pos, placed);
-    assert_eq!(f.zmat.placed_editor.picks, [0,1,0]);
+    assert_eq!(f.zmat.placed_editor.picks, [0, 1, 0]);
     f.click("Restore original");
     assert_eq!(f.zmat.history.depth(), 1);
 }

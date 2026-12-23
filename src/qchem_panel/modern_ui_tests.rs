@@ -131,6 +131,38 @@ fn label_rect(output: &egui::FullOutput, label: &str) -> Option<egui::Rect> {
 }
 
 #[test]
+fn so3lr_model_and_optimizer_are_selectable_at_laptop_height() {
+    use crate::qchem_interfaces::{job::search::Driver, so3lr::Model};
+    let mut fixture = Fixture::new();
+    fixture.click("ORCA");
+    fixture.click("SO3LR / Tauri");
+    assert_eq!(fixture.panel.program, QcProgram::So3lr);
+    assert_eq!(fixture.panel.method, Some(QcMethod::So3lr));
+    assert!(!fixture.panel.needs_basis());
+    fixture.click("Optimize");
+    fixture.click("Tauri M · 2606");
+    fixture.click("Tauri S · 2606");
+    assert_eq!(fixture.panel.config.so3lr.model, Model::TauriS2606);
+    assert_eq!(fixture.panel.job, JobType::Optimize);
+    assert_eq!(fixture.panel.config.search.driver, Driver::Native);
+    let native = fixture.frame(vec![], 720.);
+    assert!(label_rect(&native, "Basis set").is_none());
+    fixture.click("Beavyr");
+    assert_eq!(fixture.panel.config.search.driver, Driver::Beavyr);
+    assert!(!fixture.panel.has_input_file());
+    let local = fixture.frame(vec![], 900.);
+    assert!(label_rect(&local, "Primitive internal").is_some());
+    assert!(label_rect(&local, "Max force (eV/Å)").is_none());
+    fixture.click("SO3LR FIRE");
+    assert_eq!(fixture.panel.config.search.driver, Driver::Native);
+    assert!(label_rect(&fixture.frame(vec![], 720.), "Max force (eV/Å)").is_some());
+    assert!(fixture.panel.has_input_file());
+    let text = fixture.panel.generated_input(&fixture.mol.atoms, &[0., 0., 0.]);
+    assert!(text.contains("so3lr-tauri-s-2606"));
+    assert!(text.contains("FIRE_MAX_STEPS = 300"));
+}
+
+#[test]
 fn correlated_method_selection_switches_to_energy_and_shows_active_space() {
     let mut fixture = Fixture::new();
     fixture.panel.set_program(QcProgram::PySCF);

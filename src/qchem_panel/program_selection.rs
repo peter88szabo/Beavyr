@@ -16,6 +16,9 @@ impl QcPanelState {
             return;
         }
         self.program = program;
+        if program == QcProgram::So3lr {
+            self.wavefunction = false;
+        }
         self.method = crate::qchem_interfaces::job::default_method(program);
         crate::qchem_interfaces::method::adopt_program_defaults(&mut self.config, program);
         if crate::qchem_interfaces::job::correlated::unsupported_job(program, self.method, self.job).is_some() {

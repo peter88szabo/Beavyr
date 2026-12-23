@@ -503,6 +503,7 @@ impl BuilderChange {
 #[derive(Resource, Clone)]
 pub struct ZMatrixBuilderState {
     pub peptide: super::peptide_builder::State,
+    pub(crate) chelating: Option<super::chelate::Picking>,
     pub selection: super::selection::Selection,
     pub cleanup: super::cleanup::Cleanup,
     pub custom_fragments: super::custom_fragments::Library,
@@ -637,6 +638,7 @@ impl Default for ZMatrixBuilderState {
     fn default() -> Self {
         Self {
             peptide: Default::default(),
+            chelating: None,
             selection: Default::default(),
             cleanup: Default::default(),
             custom_fragments: Default::default(),
@@ -1250,6 +1252,7 @@ fn restore_step(
     zmat_state.edit_refresh = true;
     zmat_state.selected_index = None;
     zmat_state.selected_symbol = None;
+    zmat_state.chelating = None;
     zmat_state.last_error = None;
 }
 
@@ -2199,6 +2202,19 @@ fn commit_fragment_replace(
 
 
 
+/// The numbered X buttons and viewport clicks share the same ordered set.
+fn pick_chelate_site(zmat: &mut ZMatrixBuilderState, mol: &Molecule, hit: Option<usize>) {
+    let Some(picking) = &mut zmat.chelating else {
+        return;
+    };
+    picking.click(mol, hit, &zmat.selection);
+    let picks = picking.selected_sites();
+    zmat.selection.atoms = picks.iter().copied().collect();
+    let active = hit.filter(|i| picks.contains(i)).or_else(|| picks.last().copied());
+    set_selected_atom(zmat, &mol.atoms, active);
+    zmat.last_error = None;
+}
+
 /// Turn a left-click in the 3D view into the builder's selection: an atom
 /// selects it, empty background clears it. The picker only reports clicks that
 /// did not turn into a camera orbit, so rotating the view leaves the selection
@@ -2225,6 +2241,10 @@ pub fn handle_viewport_click(
             continue;
         }
         zmat_state.selection.sync(&mol);
+        if zmat_state.chelating.is_some() {
+            pick_chelate_site(&mut zmat_state, &mol, hit);
+            continue;
+        }
         zmat_state.selection.click(
             hit,
             keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight),
@@ -2262,6 +2282,7 @@ pub fn sync_builder_on_structure_load(
         return;
     }
     zmat_state.selection = Default::default();
+    zmat_state.chelating = None;
     zmat_state.cleanup.cancel();
     let atoms: &[String] = match &mol {
         Some(mol) => {
@@ -2309,7 +2330,13 @@ pub fn delete_atom_cartesian(
         zmat_state.original_atoms = Some(mol.atoms.clone());
         zmat_state.original_pos = Some(mol.pos.clone());
     }
-    super::peptide_edit::remove_atoms(mol, &std::collections::HashSet::from([index]));
+    // Empty coordination sites have no meaning without their own centre.
+    // Keep occupied donors, their ligand bonds and all unrelated sites.
+    let mut removed = std::collections::HashSet::from([index]);
+    removed.extend(super::coordination::vacancies(mol).into_iter().filter_map(
+        |(centre, site)| (centre == index).then_some(site),
+    ));
+    super::peptide_edit::remove_atoms(mol, &removed);
     mol.recompute_bonds(settings.bond_thresh_scale, settings.hbond_cutoff);
     zmat_state.zmat = zmat2xyz::xyz_to_zmat(&mol.atoms, &mol.pos);
     zmat_state.edit_refresh = true;
@@ -2323,6 +2350,7 @@ pub fn delete_atom_cartesian(
     zmat_state.add_atom_picks.clear();
     zmat_state.add_atom_status = None;
     zmat_state.last_click = None;
+    zmat_state.chelating = None;
     zmat_state.last_error = None;
     zmat_state.cleanup_report = None;
     zmat_state.hydrogen_state = Default::default();
@@ -2648,6 +2676,7 @@ fn clear_display(
     settings.geometry_dirty = true;
     settings.bond_topology_dirty = true;
     zmat_state.zmat.clear();
+    zmat_state.chelating = None;
     set_selected_atom(zmat_state, &mol.atoms, None);
     zmat_state.last_error = None;
     // Both editors hold atom numbers, and after this there are no atoms for

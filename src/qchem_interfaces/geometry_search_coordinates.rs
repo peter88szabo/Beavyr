@@ -191,6 +191,9 @@ pub fn validate(o: &Options, job: JobType, atoms: &[String]) -> Result<(), Strin
                 "Minimum-search step limits and tolerances must be positive and finite.".into(),
             );
         }
+        if m.min_line_search_scale > 1. {
+            return Err("The minimum line-search scale must be at most 1.".into());
+        }
         if m.coordinates != Coordinates::Cartesian
             && matches!(m.algorithm, MinimumAlgorithm::Bb1 | MinimumAlgorithm::Bb2)
         {

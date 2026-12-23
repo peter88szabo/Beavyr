@@ -2,6 +2,7 @@
 use super::*;
 use crate::forcefield::dreiding::objective::BOHR_TO_ANGSTROM;
 use crate::optimizer::traits::Objective;
+use crate::qchem_interfaces::so3lr_worker;
 pub(super) fn configure_method(config: &mut MethodConfig, method: Option<QcMethod>) {
     use crate::qchem_interfaces::method::{BehemothMethod as B, XtbMethod as X};
     match method {
@@ -35,6 +36,7 @@ pub(super) struct Evaluator<'a> {
     pub(super) child: &'a Mutex<Option<Child>>,
     pub(super) evaluations: usize,
     pub(super) cached: Option<(Vec<f64>, f64, Option<Vec<f64>>)>,
+    pub(super) so3lr: Option<so3lr_worker::Worker<'a>>,
 }
 impl Evaluator<'_> {
     fn evaluate(&mut self, x: &[f64], gradient: bool) -> anyhow::Result<(f64, Option<Vec<f64>>)> {
@@ -50,6 +52,28 @@ impl Evaluator<'_> {
             }
         }
         self.evaluations += 1;
+        let (energy, grad) = if self.program == QcProgram::So3lr {
+            if self.so3lr.is_none() {
+                crate::qchem_panel::calculation_record::append(self.dir, &format!(
+                    "Loading {} for Beavyr…", self.config.so3lr.model.keyword()));
+                self.so3lr = Some(so3lr_worker::Worker::calculator(
+                    self.dir, self.atoms, x, self.charge, self.multiplicity, self.config, self.child,
+                )?);
+            }
+            let (energy, grad) = self.so3lr.as_ref().unwrap().evaluate(self.evaluations, x, self.cancel)?;
+            // ASE computes both in one call, even on line-search energy trials.
+            (energy, Some(grad))
+        } else {
+            self.single_job(x, gradient)?
+        };
+        crate::qchem_panel::calculation_record::append(self.dir, &format!(
+            "Evaluation {}: energy = {:.14} Hartree{}", self.evaluations, energy,
+            grad.as_ref().map(|g| format!(", gradient norm = {:.8} Hartree/bohr", g.iter().map(|v| v * v).sum::<f64>().sqrt())).unwrap_or_default()));
+        self.cached = Some((x.to_vec(), energy, grad.clone()));
+        Ok((energy, grad))
+    }
+
+    fn single_job(&self, x: &[f64], gradient: bool) -> anyhow::Result<(f64, Option<Vec<f64>>)> {
         let dir = self.dir.join(format!("evaluation_{:06}", self.evaluations));
         let coords: Vec<f64> = x.iter().map(|v| v * BOHR_TO_ANGSTROM).collect();
         let job = if gradient {
@@ -117,10 +141,6 @@ impl Evaluator<'_> {
         } else {
             None
         };
-        crate::qchem_panel::calculation_record::append(self.dir, &format!(
-            "Evaluation {}: energy = {:.14} Hartree{}", self.evaluations, energy,
-            grad.as_ref().map(|g| format!(", gradient norm = {:.8} Hartree/bohr", g.iter().map(|v| v * v).sum::<f64>().sqrt())).unwrap_or_default()));
-        self.cached = Some((x.to_vec(), energy, grad.clone()));
         Ok((energy, grad))
     }
 }

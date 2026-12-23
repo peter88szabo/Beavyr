@@ -41,41 +41,7 @@ pub(super) fn compute<O: Objective>(
             hessian: None,
         });
     }
-    if o.coordinates == Coordinates::Primitive && o.algorithm == MinimumAlgorithm::Bfgs {
-        use crate::optimizer::geom_opt::*;
-        let r = geom_opt_internal_bfgs(
-            x,
-            model,
-            objective,
-            GeomOptOptions {
-                max_cycles: o.max_cycles,
-                energy_tol: o.energy_tol,
-                max_step: o.max_step,
-                rms_step: o.rms_step,
-                max_gradient: o.max_gradient,
-                g_rms_tol: o.rms_gradient,
-                max_step_internal: o.max_step_internal,
-                best_fit_iters: o.best_fit_iters,
-                verbosity: 0,
-            },
-        )
-        .map_err(|e| format!("Minimum search failed: {e:#}"))?;
-        return Ok(Outcome {
-            x: r.x,
-            energy: r.energy,
-            converged: r.converged,
-            cycles: r.cycles,
-            message: if r.converged {
-                "Minimum-search convergence reached."
-            } else {
-                "Maximum steps reached without convergence."
-            }
-            .into(),
-            frames: r.trajectory,
-            energies: r.trajectory_energies,
-            hessian: None,
-        });
-    }
+    // Both internal-coordinate methods need a line search after mapping dq to Cartesian space.
     use crate::optimizer::minimum_redundant::*;
     let r = minimize_internal(
         x,

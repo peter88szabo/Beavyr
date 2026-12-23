@@ -4,6 +4,9 @@
 use bevy::prelude::Vec3;
 use std::collections::BTreeMap;
 
+mod checks;
+pub(crate) use checks::{Optimization, SpinContamination};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Termination {
     Normal,
@@ -71,6 +74,8 @@ pub(crate) struct Output {
     pub version: Option<String>,
     pub termination: Termination,
     pub converged: Option<bool>,
+    pub optimization: Option<Optimization>,
+    pub spin: Option<SpinContamination>,
     pub energy: Option<f64>,
     pub charge: Option<i32>,
     pub multiplicity: Option<i32>,
@@ -207,6 +212,8 @@ pub(crate) fn parse(text: &str) -> Result<Output, String> {
     let mut output = Output { first_line: start + 1, ..Default::default() };
     let mut expected = None;
     let mut last_geometry_valid = true;
+    let mut dft = false;
+    let mut new_step = true;
     let mut frequency_start = None;
     let mut mode_start = None;
     let mut ir_start = None;
@@ -221,6 +228,13 @@ pub(crate) fn parse(text: &str) -> Result<Output, String> {
             // The input echo is only a fallback for early failures. In
             // particular a title containing "ERROR" is not a diagnostic.
             if let Some((_, entry)) = raw.split_once('>') {
+                if let Some(kind) = Optimization::input(entry) {
+                    if new_step || kind == Optimization::TransitionState {
+                        output.optimization = Some(kind);
+                        output.converged = None;
+                        new_step = false;
+                    }
+                }
                 let mut fields = entry.trim().trim_start_matches('*').split_whitespace();
                 if fields.next().is_some_and(|s| s.eq_ignore_ascii_case("xyz") || s.eq_ignore_ascii_case("xyzfile")) {
                     output.charge = fields.next().and_then(|s| s.parse().ok());
@@ -232,6 +246,13 @@ pub(crate) fn parse(text: &str) -> Result<Output, String> {
         if coordinates(raw) {
             let count = expected.or_else(|| output.geometry.as_ref().map(|g| g.atoms.len()));
             if let Some(geometry) = geometry(&lines[i..], count) {
+                // A reprinted coordinate table is harmless. A different
+                // geometry must earn its own spin value, even on a failed job.
+                if output.geometry.as_ref().is_none_or(|old| {
+                    old.atoms != geometry.atoms || old.positions != geometry.positions
+                }) {
+                    output.spin = None;
+                }
                 output.geometry_line = Some(i);
                 i += geometry.atoms.len();
                 output.geometry = Some(geometry);
@@ -276,7 +297,41 @@ pub(crate) fn parse(text: &str) -> Result<Output, String> {
         let upper = message_body(raw).to_ascii_uppercase();
         let line = upper.as_str();
         let last = || raw.split_whitespace().next_back()?.parse::<i32>().ok();
-        if line.starts_with("PROGRAM VERSION ") {
+        if line.starts_with("COMPOUND JOB ") || line.starts_with("JOB NUMBER ") {
+            new_step = true;
+            output.spin = None;
+            dft = false;
+        } else if line == "SCF SETTINGS" {
+            dft = false;
+            if last_geometry_valid {
+                output.spin = None;
+            }
+        } else if line.starts_with("DENSITY FUNCTIONAL ") && line.contains("DFT(") {
+            dft = true;
+        } else if matches!(line, "UHF SPIN CONTAMINATION" | "UKS SPIN CONTAMINATION") {
+            if last_geometry_valid {
+                output.spin = None;
+            }
+        } else if ["EXPECTATION VALUE OF <S**2>", "EXPECTATION VALUE OF <S^2>", "EXPECTATION VALUE OF <S²>"]
+            .iter().any(|prefix| line.starts_with(prefix))
+        {
+            if last_geometry_valid && output.geometry.is_some() {
+                output.spin = SpinContamination::read(&lines, i, output.multiplicity, dft);
+            }
+        } else if line.starts_with("FOLLOWING TS MODE NUMBER") || line.starts_with("TS MODE IS MODE NUMBER")
+            || line.starts_with("TRANSITION STATE OPTIMIZATION")
+        {
+            output.optimization = Some(Optimization::TransitionState);
+            new_step = false;
+        } else if line == "GEOMETRY OPTIMIZATION RUN" || line.starts_with("GEOMETRY OPTIMIZATION CYCLE") {
+            if new_step {
+                output.optimization = Some(Optimization::Minimum);
+                new_step = false;
+            }
+            if line.starts_with("GEOMETRY OPTIMIZATION CYCLE") {
+                output.converged = Some(false);
+            }
+        } else if line.starts_with("PROGRAM VERSION ") {
             output.version = raw.split_whitespace().nth(2).map(str::to_owned);
         } else if line.starts_with("NUMBER OF ATOMS ") {
             expected = last().filter(|&n| n > 0).map(|n| n as usize);
@@ -294,14 +349,21 @@ pub(crate) fn parse(text: &str) -> Result<Output, String> {
         } else if line.contains("ORCA TERMINATED NORMALLY") {
             output.termination = Termination::Normal;
         } else if line.contains("THE OPTIMIZATION HAS CONVERGED") {
+            output.optimization.get_or_insert(Optimization::Minimum);
             output.converged = Some(true);
         } else if line.contains("OPTIMIZATION DID NOT CONVERGE") || line.contains("OPTIMIZATION HAS NOT CONVERGED") {
+            output.optimization.get_or_insert(Optimization::Minimum);
             output.converged = Some(false);
             if output.diagnostics.last().is_none_or(|d| !d.message.contains(raw)) {
                 output.diagnostic(i, false, diagnostic_text(&lines, i - 1));
             }
-        } else if line.starts_with("GEOMETRY OPTIMIZATION CYCLE") {
-            output.converged = Some(false);
+        } else if raw.starts_with("[file orca_") && line.is_empty() {
+            // ORCA's input scanner can put the whole error on the next lines.
+            let detail = diagnostic_text(&lines, i - 1);
+            if detail.trim_start().to_ascii_uppercase().starts_with("UNKNOWN IDENTIFIER") {
+                output.termination = Termination::Error;
+                output.diagnostic(i, true, detail.trim().to_owned());
+            }
         } else if line.contains("ORCA FINISHED BY ERROR TERMINATION")
             || line.contains("ORCA TERMINATED ABNORMALLY")
             || line.starts_with("INPUT ERROR")
@@ -337,6 +399,7 @@ pub(crate) fn parse(text: &str) -> Result<Output, String> {
                 "The frequency geometry is missing or differs from the final structure. Displacements were not applied.");
         }
     }
+    output.finish_checks();
     Ok(output)
 }
 
@@ -492,6 +555,128 @@ IR SPECTRUM
     5: 525.15 12.51 0.01 (0.0 0.0 0.1)
 ";
     const NORMAL: &str = "****ORCA TERMINATED NORMALLY****\n";
+    const UHF: &str = "\
+UHF SPIN CONTAMINATION
+----------------------
+
+Expectation value of <S**2>     :     0.753477
+Ideal value S*(S+1) for S=0.5   :     0.750000
+Deviation                       :     0.003477
+";
+
+    #[test]
+    fn correlated_energy_keeps_the_uhf_reference_and_ignores_excited_state_spins() {
+        let job = format!("{START}| 1> ! UHF CCSD(T) STO-3G\n{GEOM}{UHF}\
+UHF TRIPLES CORRECTION (Algorithm 1)
+E(CCSD(T)) ... -74.3887124843
+STATE  1: E= 0.071104 au 1.935 eV 15605.6 cm**-1 <S**2> = 8.870929 Mult 6
+FINAL SINGLE POINT ENERGY -74.388712484300
+{NORMAL}");
+        let result = parse(&job).unwrap();
+        let spin = result.spin.unwrap();
+        assert_eq!(spin.reference, "UHF reference");
+        assert_eq!(spin.observed, 0.753477);
+        assert_eq!(spin.ideal, Some(0.75));
+        assert!((spin.deviation().unwrap() - 0.003477).abs() < 1e-10);
+        assert!(job.lines().nth(spin.line - 1).unwrap().contains("0.753477"));
+        assert!(!spin.large());
+        assert!(result.diagnostics.is_empty());
+        assert_eq!(result.energy, Some(-74.388712484300));
+    }
+
+    #[test]
+    fn only_a_spin_report_at_the_last_complete_geometry_can_raise_a_warning() {
+        let other = GEOM.replace("1.231D+00", "1.45");
+        let large = UHF.replace("0.753477", "1.694520").replace("0.003477", "0.944520");
+        let first = format!("{START}{GEOM}{large}");
+        let last = parse(&format!("{first}{other}{UHF}")).unwrap();
+        assert!(!last.spin.unwrap().large());
+        assert!(last.diagnostics.is_empty());
+        assert!(parse(&format!("{first}{other}{NORMAL}")).unwrap().spin.is_none());
+        assert!(parse(&format!("{first}{NORMAL}{START}{GEOM}")).unwrap().spin.is_none());
+        assert!(parse(&format!("{first}COMPOUND JOB 2\n{GEOM}")).unwrap().spin.is_none());
+        let truncated = format!("{START}{GEOM}{UHF}CARTESIAN COORDINATES (ANGSTROEM)\nFe 0 0 0\n\n{large}");
+        assert!(!parse(&truncated).unwrap().spin.unwrap().large());
+        let same = parse(&format!("{first}{GEOM}{NORMAL}")).unwrap();
+        let spin = same.spin.unwrap();
+        assert!(spin.large());
+        assert_eq!(same.termination, Termination::Normal);
+        assert_eq!(same.diagnostics.len(), 1);
+        assert_eq!(same.diagnostics[0].line, spin.line);
+        assert!(!same.diagnostics[0].error);
+    }
+
+    #[test]
+    fn spin_targets_can_come_from_multiplicity_and_singlets_use_an_absolute_cutoff() {
+        let parse_spin = |mult, value| {
+            parse(&format!("{START}{GEOM}Multiplicity Mult .... {mult}\n\
+UKS SPIN CONTAMINATION\nExpectation value of <S^2> : {value}\n")).unwrap().spin
+        };
+        assert!(!parse_spin(1, "0.099999").unwrap().large());
+        assert!(parse_spin(1, "0.100000").unwrap().large());
+        let spin = parse_spin(2, "8.25D-1").unwrap();
+        assert_eq!(spin.reference, "UKS reference");
+        assert_eq!(spin.ideal, Some(0.75));
+        assert!(spin.large());
+        assert_eq!(parse_spin(6, "8.7567").unwrap().ideal, Some(8.75));
+        assert!(parse_spin(2, "NaN").is_none());
+        let unknown = parse(&format!("{START}{GEOM}Expectation value of <S**2> : 0.83\n")).unwrap();
+        assert_eq!(unknown.spin.unwrap().ideal, None);
+        assert!(!unknown.spin.unwrap().large());
+    }
+
+    #[test]
+    fn minima_and_transition_states_have_different_imaginary_frequency_checks() {
+        let imaginary = FREQ.replace("525.15", "-525.15");
+        let two = imaginary.replace("4: 0.00", "4: -110.22");
+        for (input, freq, count, warn) in [
+            ("! Opt Freq", FREQ, 0, false),
+            ("! TightOpt Freq", &imaginary, 1, true),
+            ("! OptTS Freq", &imaginary, 1, false),
+            ("! OptTS Freq", &two, 2, true),
+            ("%geom TS_search EF end", &two, 2, true),
+            ("! NEB-TS", &two, 2, true),
+        ] {
+            let job = format!("{START}| 1> {input}\n* Geometry Optimization Run *\n{GEOM}\
+*** THE OPTIMIZATION HAS CONVERGED ***\n{freq}{NORMAL}");
+            let out = parse(&job).unwrap();
+            let check = out.mode_check().unwrap();
+            assert_eq!(check.imaginary, Some(count));
+            assert_eq!(check.excessive(), warn, "{input}");
+            assert_eq!(out.diagnostics.len(), usize::from(warn), "{input}");
+            if warn {
+                assert_eq!(out.diagnostics[0].line, out.frequencies.unwrap().line);
+                assert!(!out.diagnostics[0].error);
+            }
+            assert_eq!(out.termination, Termination::Normal);
+            assert_eq!(out.converged, Some(true));
+        }
+        let single = parse(&format!("{START}| 1> ! Freq # OptTS\n{GEOM}{two}{NORMAL}")).unwrap();
+        assert!(single.mode_check().is_none());
+        assert!(single.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn an_intermediate_or_truncated_hessian_cannot_validate_an_optimized_structure() {
+        let run = format!("{START}* GEOMETRY OPTIMIZATION CYCLE 1 *\nFollowing TS mode number ... 0\n{GEOM}");
+        let other = GEOM.replace("1.231D+00", "1.45");
+        for table in [String::new(), format!("{FREQ}{other}"), FREQ.split("  5:").next().unwrap().into()] {
+            let out = parse(&format!("{run}{table}{NORMAL}")).unwrap();
+            let check = out.mode_check().unwrap();
+            assert_eq!(check.kind, Optimization::TransitionState);
+            assert_eq!(check.imaginary, None);
+            assert!(!check.excessive());
+        }
+    }
+
+    #[test]
+    fn scanner_errors_can_start_after_the_source_location() {
+        let text = "[file orca_tools/Tool-Scanner/qcscan1.cpp, line 106]:\n\
+            \t Unknown identifier in GEOM block line 4 :\n\t Last token : COORDINATES\n";
+        let out = parse(text).unwrap();
+        assert_eq!(out.termination, Termination::Error);
+        assert!(out.diagnostics[0].message.contains("Last token : COORDINATES"));
+    }
 
     #[test]
     fn final_energy_coordinates_and_convergence_are_independent() {
@@ -600,6 +785,15 @@ FINAL SINGLE POINT ENERGY -1.019D+02
         assert_eq!(out.multiplicity, Some(2));
         assert_eq!(out.energy, Some(-571.088194009354));
         assert!(out.matching_frequencies());
+        assert_eq!(out.optimization, Some(Optimization::TransitionState));
+        assert_eq!(out.mode_check().unwrap().imaginary, Some(1));
+        assert!(!out.mode_check().unwrap().excessive());
+        let spin = out.spin.unwrap();
+        assert_eq!(spin.reference, "UHF reference");
+        assert_eq!(spin.line, 8426);
+        assert_eq!(spin.observed, 1.000898);
+        assert!(spin.large());
+        assert!(out.diagnostics.iter().any(|d| d.line == spin.line && !d.error));
         assert!(!out.diagnostics.iter().any(|d| d.error));
         let freq = out.frequencies.unwrap();
         assert_eq!(freq.rows.len(), 57);

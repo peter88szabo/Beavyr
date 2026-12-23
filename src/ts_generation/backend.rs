@@ -4,14 +4,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 
 use crate::forcefield::dreiding::objective::BOHR_TO_ANGSTROM;
 use crate::optimizer::traits::Objective;
-use crate::qchem_interfaces::{gradient, method, program::QcProgram};
+use crate::qchem_interfaces::{gradient, method, program::QcProgram, so3lr_worker::Worker};
 
 #[derive(Default)]
 pub struct RunControl {
@@ -50,20 +50,21 @@ pub struct BackendConfig {
     pub multiplicity: i32,
 }
 
-pub struct EnergyGradient {
+pub struct EnergyGradient<'a> {
     config: BackendConfig,
     atoms: Vec<String>,
     workdir: PathBuf,
-    control: Arc<RunControl>,
+    control: &'a RunControl,
     cached: Option<(Vec<f64>, f64, Vec<f64>)>,
+    so3lr: Option<Worker<'a>>,
 }
 
-impl EnergyGradient {
+impl<'a> EnergyGradient<'a> {
     pub fn new(
         config: BackendConfig,
         atoms: Vec<String>,
         workdir: PathBuf,
-        control: Arc<RunControl>,
+        control: &'a RunControl,
     ) -> Self {
         Self {
             config,
@@ -71,6 +72,7 @@ impl EnergyGradient {
             workdir,
             control,
             cached: None,
+            so3lr: None,
         }
     }
 
@@ -84,9 +86,43 @@ impl EnergyGradient {
                 return Ok((*energy, gradient.clone()));
             }
         }
-        // One shared "energy and gradient at this geometry", so every program
-        // reaches the reaction path the same way and the walk cannot differ
-        // from what an optimisation of the same structure would do.
+        let (energy, gradient) = if self.config.program == QcProgram::So3lr {
+            if self.so3lr.is_none() {
+                self.so3lr = Some(Worker::calculator(
+                    &self.workdir,
+                    &self.atoms,
+                    x,
+                    self.config.charge,
+                    self.config.multiplicity,
+                    &self.config.method,
+                    &self.control.child,
+                )?);
+            }
+            let id = self.control.evaluations.fetch_add(1, Ordering::Relaxed) + 1;
+            let result = self
+                .so3lr
+                .as_ref()
+                .unwrap()
+                .evaluate(id, x, &self.control.cancelled);
+            self.control.check()?;
+            result?
+        } else {
+            self.single_job(x)?
+        };
+        if !energy.is_finite()
+            || gradient.len() != x.len()
+            || gradient.iter().any(|v| !v.is_finite())
+        {
+            bail!("The backend returned an invalid energy or gradient.");
+        }
+        if let Ok(mut last) = self.control.latest_energy.lock() {
+            *last = Some(energy);
+        }
+        self.cached = Some((x.to_vec(), energy, gradient.clone()));
+        Ok((energy, gradient))
+    }
+
+    fn single_job(&self, x: &[f64]) -> Result<(f64, Vec<f64>)> {
         gradient::prepare(
             self.config.program,
             &self.workdir,
@@ -162,28 +198,17 @@ impl EnergyGradient {
             );
         }
         let stdout = fs::read_to_string(&stdout_path)?;
-        let (energy, gradient) = gradient::read(
+        gradient::read(
             self.config.program,
             &self.workdir,
             self.atoms.len(),
             &stdout,
         )
-        .map_err(anyhow::Error::msg)?;
-        if !energy.is_finite()
-            || gradient.len() != x.len()
-            || gradient.iter().any(|v| !v.is_finite())
-        {
-            bail!("The backend returned an invalid energy or gradient.");
-        }
-        if let Ok(mut last) = self.control.latest_energy.lock() {
-            *last = Some(energy);
-        }
-        self.cached = Some((x.to_vec(), energy, gradient.clone()));
-        Ok((energy, gradient))
+        .map_err(anyhow::Error::msg)
     }
 }
 
-impl Objective for EnergyGradient {
+impl Objective for EnergyGradient<'_> {
     fn energy(&mut self, x: &[f64]) -> Result<f64> {
         Ok(self.evaluate(x)?.0)
     }

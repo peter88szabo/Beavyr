@@ -3,12 +3,14 @@
 
 use super::*;
 use crate::molecule::{atomic_number, composition, element_symbol, is_dummy};
-use crate::molecule_builder::coordination;
+use crate::molecule_builder::{chelate, coordination};
 use crate::structure_history::StructureHistory;
 use crate::trajectory::TrajectoryState;
 
 #[path = "coordination_panel.rs"]
 mod coordination_panel;
+#[path = "chelate_panel.rs"]
+mod chelate_panel;
 
 const ACCENT: egui::Color32 = egui::Color32::from_rgb(104, 174, 255);
 const COMMON_ATOMS: &[&str] = &["H", "C", "N", "O", "S", "F", "Cl"];
@@ -21,9 +23,6 @@ const FRAGMENT_TILE_FONT: f32 = 13.5;
 // Add and Replace are both primary actions, told apart by colour.
 const ADD_FILL: egui::Color32 = egui::Color32::from_rgb(38, 96, 159);
 const REPLACE_FILL: egui::Color32 = egui::Color32::from_rgb(168, 98, 32);
-// Green, so the Peptide Builder stands out among the grey controls.
-const PEPTIDE_FILL: egui::Color32 = egui::Color32::from_rgb(46, 125, 70);
-const PEPTIDE_STROKE: egui::Color32 = egui::Color32::from_rgb(150, 220, 120);
 
 #[derive(Clone, Copy, PartialEq, Default)]
 enum Library {
@@ -40,9 +39,11 @@ struct PanelState {
     search: String,
     library: Library,
     template: coordination::Template,
+    configure_chelate: bool,
     placement_open: bool,
     reveal_adjustment: bool,
     last_body_height: f32,
+    last_form_height: f32,
     save_fragment: super::super::custom_fragments::SaveForm,
     status: String,
 }
@@ -103,6 +104,9 @@ fn card(ui: &egui::Ui) -> egui::Frame {
 enum Action {
     Peptide(Box<super::super::peptide::Build>),
     Template(coordination::Template),
+    BeginChelate(usize, chelate::Plan),
+    BeginMixed(usize),
+    PlaceChelate,
     Fill { site: usize, all: bool },
     Place,
     Add,
@@ -147,7 +151,9 @@ fn shortcut_action(ui: &egui::Ui, available: bool, zmat: &ZMatrixBuilderState) -
             Some(Action::Redo)
         } else if input.consume_key(egui::Modifiers::COMMAND, egui::Key::Z) {
             Some(Action::Undo)
-        } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Delete) {
+        } else if zmat.chelating.is_none()
+            && input.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
+        {
             zmat.selected_index.map(Action::Delete)
         } else {
             None
@@ -226,12 +232,8 @@ pub(super) fn contents(
                         {
                             zmat.frag_name = "Ligand: CO".into();
                         }
-                        let peptide =
-                            egui::Button::new(text("Peptide Builder…").color(egui::Color32::WHITE))
-                                .fill(PEPTIDE_FILL)
-                                .stroke(egui::Stroke::new(1.0, PEPTIDE_STROKE));
                         if ui
-                            .add(peptide)
+                            .selectable_label(false, text("Peptide Builder…"))
                             .on_hover_text("Build peptides and edit residues")
                             .clicked()
                         {
@@ -242,6 +244,8 @@ pub(super) fn contents(
                         coordination_panel::show(ui, &mut panel, zmat, mol, &mut action);
                         return;
                     }
+                    zmat.chelating = None;
+                    panel.configure_chelate = false;
                     if panel.library == Library::Personal {
                         ui.add(
                             egui::TextEdit::singleline(&mut panel.search)
@@ -294,8 +298,12 @@ pub(super) fn contents(
                 });
                 let shrank = body_rect.height() + 1.0 < panel.last_body_height;
                 panel.last_body_height = body_rect.height();
+                // A validation message above the sliders must not push
+                // Cancel or Reset below the visible part of the editor.
+                let grew = form.response.rect.height() > panel.last_form_height + 1.0;
+                panel.last_form_height = form.response.rect.height();
                 if std::mem::take(&mut panel.reveal_adjustment)
-                    || (shrank && zmat.placed_editor.placed_atom().is_some())
+                    || ((shrank || grew) && zmat.placed_editor.placed_atom().is_some())
                 {
                     form.response.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
                 }
@@ -487,7 +495,9 @@ fn selection(
 ) {
     // Shown only when there is something to act on: the active atom, or
     // hidden/frozen atoms (which undo can bring back) that need a way out.
-    let selected = zmat.selected_index.filter(|&i| i < mol.atoms.len());
+    // The chelate card already shows the ordered picks. Opening a second
+    // selection card would move the site buttons under the pointer.
+    let selected = zmat.selected_index.filter(|&i| i < mol.atoms.len() && zmat.chelating.is_none());
     let hidden = !zmat.selection.hidden.is_empty();
     let frozen = zmat.selection.frozen.len();
     if selected.is_none() && !hidden && frozen == 0 {
@@ -971,17 +981,49 @@ fn perform(
         (Action::Add | Action::Replace, Some(site)) if coordination::is_site(mol, site) => {
             Action::Fill { site, all: false }
         }
+        // Pendant substitution chooses a single host. Rebuilding a metal
+        // or a chelating donor that way would sever its other explicit bonds.
+        (Action::Replace, Some(i))
+            if mol.topology.as_ref().is_some_and(|t| {
+                t.bonds.iter().filter(|&&(a, b, _)| a == i || b == i).nth(1).is_some()
+            }) =>
+        {
+            let fragment = find_selected_fragment(zmat).ok_or("Choose a replacement first.")?;
+            let (_, symbols, _) = crate::molecule::parse_xyz_angstrom(&fragment.xyz);
+            match symbols.as_slice() {
+                [symbol] if !is_dummy(symbol) => Action::ChangeElement(i, symbol.clone()),
+                _ => return Err(
+                    "This atom has several bonds. Choose an element or replace a terminal atom with the fragment."
+                        .into(),
+                ),
+            }
+        }
         (action, _) => action,
     };
     let before = current_step(zmat, mol);
     let empty_before = mol.atoms.is_empty();
-    let outcome = perform_mutation(&action, editor, zmat, mol, settings);
+    // Finish automatic placement in the same edit, even if the panel is
+    // closed before another frame. Preserve the bare shell for Undo only
+    // after the whole request has succeeded.
+    let mut shell_step = None;
+    let outcome = perform_mutation(&action, editor, zmat, mol, settings).and_then(|message| {
+        if matches!(action, Action::Template(_) | Action::BeginChelate(..))
+            && zmat.chelating.as_ref().is_some_and(chelate::Picking::automatic)
+        {
+            if matches!(action, Action::Template(_)) {
+                shell_step = Some(current_step(zmat, mol));
+            }
+            return chelate_panel::place(zmat, mol, settings);
+        }
+        Ok(message)
+    });
     let message = match outcome {
         Ok(message) => message,
         Err(error) => {
             // Some older operations reconstruct before reporting an error.
             // Preserve the exact displayed Cartesian snapshot in that case.
-            if mol.atoms != before.atoms || mol.pos != before.pos || mol.topology != before.topology {
+            if mol.atoms != before.atoms || mol.pos != before.pos || mol.topology != before.topology
+            {
                 restore_step(before, zmat, mol, settings);
                 reset_fragment_targets(editor, zmat);
             }
@@ -991,19 +1033,44 @@ fn perform(
     if before.atoms == mol.atoms && before.pos == mol.pos && before.topology == mol.topology {
         return Ok(None);
     }
-    zmat.history
-        .record(&message, &before.atoms, &before.pos, &before.zmat);
-    zmat.history.set_last_topology(before.topology.clone());
+    let mut record = |name: &str, step: &super::super::history::BuilderStep| {
+        zmat.history
+            .record(name, &step.atoms, &step.pos, &step.zmat);
+        zmat.history.set_last_topology(step.topology.clone());
+    };
+    if let Some(shell) = shell_step {
+        record("Placed octahedral template", &before);
+        record(&message, &shell);
+    } else {
+        record(&message, &before);
+    }
     if !matches!(action, Action::Cleanup) {
         zmat.cleanup_report = None;
     }
-    if !matches!(action, Action::Add | Action::Replace | Action::References | Action::Peptide(_) | Action::Fill { .. }) {
+    if !matches!(
+        action,
+        Action::Add
+            | Action::Replace
+            | Action::References
+            | Action::Peptide(_)
+            | Action::Fill { .. }
+    ) {
         reset_fragment_targets(editor, zmat);
     }
-    if matches!(action, Action::ChangeElement(..) | Action::Fill { .. }) {
+    if !matches!(action, Action::Template(_) | Action::PlaceChelate) {
+        zmat.chelating = None;
+    }
+    if matches!(
+        action,
+        Action::ChangeElement(..)
+            | Action::Fill { .. }
+            | Action::PlaceChelate
+            | Action::BeginChelate(..)
+    ) {
         zmat.selection.sync_indices_unchanged(mol);
     } else if !matches!(action, Action::Peptide(_))
-        && (!mol.atoms.starts_with(&before.atoms) || matches!(action, Action::Replace)) {
+        && (!mol.atoms.starts_with(&before.atoms) || matches!(action, Action::Replace))
+    {
         zmat.selection = Default::default();
         zmat.selection.sync(mol);
     }
@@ -1050,13 +1117,40 @@ fn perform_mutation(
 ) -> Result<String, String> {
     match action {
         Action::Template(template) => {
-            let first = coordination::place(mol, zmat.selected_index, template)?;
+            let placed = coordination::place(mol, zmat.selected_index, template)?;
             mol.recompute_bonds(settings.bond_thresh_scale, settings.hbond_cutoff);
             zmat.zmat = zmat2xyz::xyz_to_zmat(&mol.atoms, &mol.pos);
-            set_selected_atom(zmat, &mol.atoms, Some(first));
-            zmat.selection.click(Some(first), false);
-            Ok(format!("Placed {} template", template.shape.name()))
+            zmat.chelating = None;
+            let message = match template.geometry {
+                coordination::Geometry::Chelate(plan) => {
+                    chelate_panel::begin(placed.centre, plan, zmat, mol)?;
+                    return Ok("Placed octahedral template".into());
+                }
+                coordination::Geometry::MixedChelates => {
+                    chelate_panel::begin_mixed(placed.centre, zmat, mol)?;
+                    return Ok("Placed octahedral template".into());
+                }
+                coordination::Geometry::Standard(shape) => {
+                    format!("Placed {} template", shape.name())
+                }
+                coordination::Geometry::Sandwich(plan) => plan.summary(),
+                coordination::Geometry::Crown(plan) => plan.summary(),
+            };
+            set_selected_atom(zmat, &mol.atoms, placed.first_site);
+            zmat.selection.click(placed.first_site, false);
+            Ok(message)
         }
+        Action::BeginChelate(centre, plan) => {
+            chelate_panel::begin(*centre, *plan, zmat, mol)?;
+            reset_fragment_targets(editor, zmat);
+            Ok(String::new())
+        }
+        Action::BeginMixed(centre) => {
+            chelate_panel::begin_mixed(*centre, zmat, mol)?;
+            reset_fragment_targets(editor, zmat);
+            Ok(String::new())
+        }
+        Action::PlaceChelate => chelate_panel::place(zmat, mol, settings),
         Action::Fill { site, all } => {
             coordination_panel::fill(*site, *all, editor, zmat, mol, settings)
         }

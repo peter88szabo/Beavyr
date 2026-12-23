@@ -38,22 +38,22 @@ pub(super) fn settings(ui: &mut egui::Ui, panel: &mut QcPanelState, task: &QcRun
             if matches!(
                 program,
                 QcProgram::Orca | QcProgram::Psi4 | QcProgram::Psi4Py
-            ) || (program == QcProgram::PySCF && !ts)
+            ) || (matches!(program, QcProgram::PySCF | QcProgram::So3lr) && !ts)
                 || (program == QcProgram::Xtb && !ts)
             {
                 ui.horizontal_wrapped(|ui| {
                     if program == QcProgram::Orca {
                         ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
                         ui.spacing_mut().interact_size.y = 22.0;
-                        ui.style_mut().text_styles.insert(
-                            egui::TextStyle::Button,
-                            egui::FontId::proportional(12.0),
-                        );
+                        ui.style_mut()
+                            .text_styles
+                            .insert(egui::TextStyle::Button, egui::FontId::proportional(12.0));
                     }
                     let native = match program {
                         QcProgram::Orca => "ORCA built-in",
                         QcProgram::Psi4 | QcProgram::Psi4Py => "Psi4 built-in",
                         QcProgram::PySCF => "PySCF / geomeTRIC",
+                        QcProgram::So3lr => "SO3LR FIRE",
                         _ => "xTB built-in",
                     };
                     ui.selectable_value(&mut o.driver, Driver::Native, native);
@@ -61,6 +61,23 @@ pub(super) fn settings(ui: &mut egui::Ui, panel: &mut QcPanelState, task: &QcRun
                 });
             }
             let is_local = local(program, panel.job, o);
+            if program == QcProgram::So3lr && !is_local {
+                let fire = &mut panel.config.so3lr;
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Max steps");
+                    ui.add(egui::DragValue::new(&mut fire.fire_max_steps).range(1..=100_000));
+                    ui.label("Max force (eV/Å)").on_hover_text(
+                        "FIRE stops when every Cartesian force component is within this tolerance.",
+                    );
+                    ui.add(
+                        egui::DragValue::new(&mut fire.fire_force)
+                            .range(1e-8..=100.)
+                            .speed(0.0001)
+                            .max_decimals(8),
+                    );
+                });
+                return;
+            }
             let behemoth = program == QcProgram::Behemoth;
             if ts && program == QcProgram::Orca && !is_local {
                 count(
@@ -266,6 +283,7 @@ pub(super) fn settings(ui: &mut egui::Ui, panel: &mut QcPanelState, task: &QcRun
     });
 }
 fn minimum(ui: &mut egui::Ui, m: &mut Minimum) {
+    let previous_coordinates = m.coordinates;
     egui::ComboBox::from_id_salt("minimum_coordinates")
         .selected_text(m.coordinates.label())
         .show_ui(ui, |ui| {
@@ -277,14 +295,26 @@ fn minimum(ui: &mut egui::Ui, m: &mut Minimum) {
                 ui.selectable_value(&mut m.coordinates, c, c.label());
             }
         });
+    if previous_coordinates != m.coordinates
+        && m.coordinates != Coordinates::Cartesian
+        && matches!(m.algorithm, MinimumAlgorithm::Bb1 | MinimumAlgorithm::Bb2)
+    {
+        m.algorithm = MinimumAlgorithm::Bfgs;
+    }
+    let name = |algorithm| match algorithm {
+        MinimumAlgorithm::Bfgs => "BFGS",
+        MinimumAlgorithm::SteepestDescent => "Steepest descent",
+        MinimumAlgorithm::Bb1 => "Two-point gradient 1",
+        MinimumAlgorithm::Bb2 => "Two-point gradient 2",
+    };
     egui::ComboBox::from_id_salt("minimum_algorithm")
-        .selected_text(format!("{:?}", m.algorithm))
+        .selected_text(name(m.algorithm))
         .show_ui(ui, |ui| {
-            for (a, l) in [
-                (MinimumAlgorithm::Bfgs, "BFGS"),
-                (MinimumAlgorithm::SteepestDescent, "Steepest descent"),
-                (MinimumAlgorithm::Bb1, "Two-point gradient 1"),
-                (MinimumAlgorithm::Bb2, "Two-point gradient 2"),
+            for a in [
+                MinimumAlgorithm::Bfgs,
+                MinimumAlgorithm::SteepestDescent,
+                MinimumAlgorithm::Bb1,
+                MinimumAlgorithm::Bb2,
             ] {
                 if m.coordinates == Coordinates::Cartesian
                     || matches!(
@@ -292,7 +322,7 @@ fn minimum(ui: &mut egui::Ui, m: &mut Minimum) {
                         MinimumAlgorithm::Bfgs | MinimumAlgorithm::SteepestDescent
                     )
                 {
-                    ui.selectable_value(&mut m.algorithm, a, l);
+                    ui.selectable_value(&mut m.algorithm, a, name(a));
                 }
             }
         });
@@ -302,16 +332,14 @@ fn minimum(ui: &mut egui::Ui, m: &mut Minimum) {
             number(ui, "Maximum internal step", &mut m.max_step_internal);
             count(ui, "Coordinate fitting iterations", &mut m.best_fit_iters);
         }
-        if !(m.coordinates == Coordinates::Primitive && m.algorithm == MinimumAlgorithm::Bfgs) {
-            number(
-                ui,
-                "Minimum line-search scale",
-                &mut m.min_line_search_scale,
-            );
-            if m.coordinates == Coordinates::Pulay {
-                number(ui, "Metric cutoff", &mut m.g_cutoff);
-                number(ui, "Redundant-coordinate penalty", &mut m.redundant_penalty);
-            }
+        number(
+            ui,
+            "Minimum line-search scale",
+            &mut m.min_line_search_scale,
+        );
+        if m.coordinates == Coordinates::Pulay {
+            number(ui, "Metric cutoff", &mut m.g_cutoff);
+            number(ui, "Redundant-coordinate penalty", &mut m.redundant_penalty);
         }
     });
 }

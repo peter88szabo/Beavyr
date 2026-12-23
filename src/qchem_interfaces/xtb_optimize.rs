@@ -758,6 +758,7 @@ fn optimization_panel_body(
     energy_history_window(
         &ctx,
         &mut panel_state.energy_plot_open,
+        task.last_program,
         &task.last_energy_history,
         task.last_is_error,
     );
@@ -942,13 +943,19 @@ pub(crate) fn optimization_summary_window(
 pub(crate) fn energy_history_window(
     ctx: &egui::Context,
     open: &mut bool,
+    program: Option<QcProgram>,
     history: &[EnergyHistoryPoint],
     run_failed: bool,
 ) {
     if !*open || history.is_empty() {
         return;
     }
-    egui::Window::new("xTB Optimization Energy")
+    let title = program.map_or_else(
+        || "Optimization energy".to_string(),
+        |p| format!("{} · Energy history", p.label()),
+    );
+    egui::Window::new(title)
+        .id(egui::Id::new("optimization_energy_history"))
         .frame(crate::ui_style::window_frame(ctx))
         .open(open)
         .resizable(true)
@@ -956,7 +963,7 @@ pub(crate) fn energy_history_window(
         .show(ctx, |ui| {
             crate::ui_style::modern(ui);
             let status = if run_failed {
-                "This run did not converge; the plot shows the energy up to                  where it stopped."
+                "The run stopped before convergence. The plot shows the steps completed."
             } else {
                 "Energy at each optimizer iteration."
             };
@@ -997,11 +1004,15 @@ pub(crate) fn energy_history_window(
                 egui::Color32::from_rgb(90, 160, 220)
             };
 
-            // Margins wide enough for tick labels plus a rotated y-axis
-            // title on the left, and an x-axis title along the bottom.
+            // Reserve room for the actual tick labels. A large negative energy
+            // needs more digits than a small one, even at the same precision.
+            let tick_width = [min_e, max_e].into_iter().map(|energy| {
+                painter.layout_no_wrap(format!("{energy:.6}"),
+                    egui::FontId::monospace(AXIS_LABEL_SIZE), plot_color).size().x
+            }).fold(0., f32::max);
             let plot_rect = egui::Rect::from_min_max(
-                rect.min + egui::vec2(78.0, 10.0),
-                rect.max - egui::vec2(10.0, 46.0),
+                rect.min + egui::vec2(tick_width + 36.0, 10.0),
+                rect.max - egui::vec2(20.0, 46.0),
             );
 
             let to_screen = |iteration: u32, energy: f64| -> egui::Pos2 {
@@ -1031,9 +1042,12 @@ pub(crate) fn energy_history_window(
                     egui::FontId::monospace(AXIS_LABEL_SIZE),
                     plot_color,
                 );
-
-                let iteration = min_it as f64 + t * it_span;
-                let x = plot_rect.left() + t as f32 * plot_rect.width();
+            }
+            // Short searches may have fewer iterations than tick marks.
+            let tick_count = TICK_COUNT.min(max_it - min_it);
+            for step in 0..=tick_count {
+                let iteration = min_it + (step as f64 * it_span / tick_count.max(1) as f64).round() as u32;
+                let x = to_screen(iteration, min_e).x;
                 painter.line_segment(
                     [egui::pos2(x, plot_rect.top()), egui::pos2(x, plot_rect.bottom())],
                     egui::Stroke::new(1.0, grid_color),
@@ -1041,7 +1055,7 @@ pub(crate) fn energy_history_window(
                 painter.text(
                     egui::pos2(x, plot_rect.bottom() + 6.0),
                     egui::Align2::CENTER_TOP,
-                    format!("{iteration:.0}"),
+                    iteration.to_string(),
                     egui::FontId::monospace(AXIS_LABEL_SIZE),
                     plot_color,
                 );
@@ -1138,7 +1152,7 @@ pub(crate) fn energy_history_window(
                 plot_color,
             );
             let y_title_pos = egui::pos2(
-                rect.left() + y_title_galley.size().y,
+                rect.left() + 2.0,
                 plot_rect.center().y + y_title_galley.size().x / 2.0,
             );
             painter.add(egui::epaint::TextShape {
@@ -1406,6 +1420,11 @@ fn energy_history_for(program: QcProgram, workdir: &Path) -> Vec<EnergyHistoryPo
         QcProgram::Mrcc => Vec::new(),
         QcProgram::StdaXtb => Vec::new(),
         QcProgram::Xtb => read_energy_history(workdir),
+        QcProgram::So3lr => {
+            let text = fs::read_to_string(workdir.join(super::so3lr_run::TRAJECTORY))
+                .unwrap_or_default();
+            history_from_beavyr_trajectory(&text)
+        }
         // DREIDING writes its trajectory in Behemoth's format precisely so that this, the
         // trajectory player and the summary window all work without a second code path.
         QcProgram::Behemoth | QcProgram::Dreiding => {
@@ -1497,12 +1516,14 @@ pub(crate) fn write_psi4_job(
 }
 
 /// The energy plot's points from a trajectory already in Beavyr's own format.
-fn history_from_beavyr_trajectory(text: &str) -> Vec<EnergyHistoryPoint> {
+pub(crate) fn history_from_beavyr_trajectory(text: &str) -> Vec<EnergyHistoryPoint> {
+    // FIRE includes the unrelaxed geometry as cycle zero.
+    let first = u32::from(!text.lines().nth(1).is_some_and(|s| s.trim_start().starts_with("cycle 0 ")));
     super::behemoth::parse_trajectory_energies(text)
         .into_iter()
         .enumerate()
         .map(|(index, energy)| EnergyHistoryPoint {
-            iteration: index as u32 + 1,
+            iteration: index as u32 + first,
             energy_hartree: energy,
         })
         .collect()
@@ -1564,6 +1585,9 @@ pub(crate) fn run_optimize_cancellable(
     match program {
         QcProgram::Mrcc => return Err("Use the Quantum Chemistry panel for MRCC calculations.".into()),
         QcProgram::StdaXtb => return Err("sTDA-xTB calculates spectra only.".into()),
+        QcProgram::So3lr => super::so3lr_run::write_xyz_job(
+            workdir, super::job::JobType::Optimize, input_xyz, charge, multiplicity, method,
+        )?,
         QcProgram::Orca => {
             let (_, atoms, coords) = crate::molecule::parse_xyz_angstrom(input_xyz);
             let flat: Vec<f64> = coords.into_iter().flatten().collect();
@@ -1646,6 +1670,7 @@ pub(crate) fn run_optimize_cancellable(
         QcProgram::Orca => super::orca_run::run_command(binary, workdir),
         // Python backends use their saved interpreter and activation command.
         QcProgram::PySCF => super::pyscf_run::run_command(workdir),
+        QcProgram::So3lr => super::so3lr_run::command(workdir, false),
         // Unreachable: the Sparrow branch returned above.
         QcProgram::SparrowPy => unreachable!("Sparrow has no optimizer"),
         QcProgram::Psi4 | QcProgram::Psi4Py => super::psi4_run::run_command(
@@ -1721,6 +1746,9 @@ pub(crate) fn run_optimize_cancellable(
             fs::read_to_string(super::orca_run::job_files(workdir).output).unwrap_or_default();
         super::orca_run::check_output(&output_text, status.success())?;
     } else if !status.success() {
+        if program == QcProgram::So3lr {
+            return Err(super::so3lr_run::failure(&workdir.join("xtb.stderr")));
+        }
         if program == QcProgram::PySCF {
             let stderr_text = fs::read_to_string(workdir.join("xtb.stderr")).unwrap_or_default();
             return Err(format!(
@@ -1735,6 +1763,15 @@ pub(crate) fn run_optimize_cancellable(
     }
 
     let (trajectory_text, final_energy_hartree) = match program {
+        QcProgram::So3lr => {
+            let log = fs::read_to_string(&stdout_path).map_err(|e| e.to_string())?;
+            if !super::so3lr_run::convergence(&log)? {
+                return Err("SO3LR FIRE reached the step limit without convergence.".into());
+            }
+            let text = fs::read_to_string(workdir.join(super::so3lr_run::TRAJECTORY))
+                .map_err(|e| format!("Cannot read the SO3LR trajectory: {e}"))?;
+            (text, Some(super::so3lr_run::energy(&log)?))
+        }
         QcProgram::Mrcc => return Err("Use the Quantum Chemistry panel for MRCC calculations.".into()),
         QcProgram::StdaXtb => return Err("sTDA-xTB calculates spectra only.".into()),
         // Unreachable: see above.

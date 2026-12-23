@@ -217,7 +217,7 @@ fn start_run(
                 panel.config.clone(),
                 panel.excited,
                 panel.wavefunction,
-                panel.advanced.then(|| panel.advanced_text.clone()),
+                (panel.has_input_file() && panel.advanced).then(|| panel.advanced_text.clone()),
             );
         }
         Err(err) => {
@@ -469,6 +469,7 @@ pub fn result_windows(
     crate::qchem_interfaces::xtb_optimize::energy_history_window(
         ctx,
         &mut opt_panel.energy_plot_open,
+        opt_task.last_program,
         &opt_task.last_energy_history,
         opt_task.last_is_error,
     );

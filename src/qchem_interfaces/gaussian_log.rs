@@ -271,7 +271,11 @@ fn parse_mode_blocks(lines: &[&str], natoms: usize) -> Result<ModeBlocks, String
                 reduced = fit(parse_row(rest)?, count);
             } else if let Some(rest) = trimmed.strip_prefix("IR Inten    --") {
                 intensities = fit(parse_row(rest)?, count);
-            } else if trimmed.starts_with("Atom  AN") {
+            } else if trimmed.starts_with("Frequencies --") {
+                // Never borrow displacements from the next frequency block.
+                break;
+            } else if trimmed.split_whitespace().take(2).eq(["Atom", "AN"]) {
+                // xTB's Gaussian 98 output uses a single space between the headings.
                 atom_header = Some(i + 1 + offset);
                 break;
             }
@@ -356,6 +360,20 @@ mod tests {
     fn it_is_recognised_as_a_gaussian_log() {
         assert!(is_gaussian_log(&example()));
         assert!(!is_gaussian_log("$orca_hessian_file\n$hessian\n"));
+    }
+
+    #[test]
+    fn xtb_gaussian_98_modes_accept_variable_header_spacing() {
+        let text = include_str!("../../tests/fixtures/h2o2_g98.out");
+        let g = parse_gaussian_log(text).unwrap();
+        assert_eq!(g.atoms, ["O", "O", "H", "H"]);
+        assert_eq!(g.modes.dim(), (12, 6));
+        assert_eq!(g.frequencies_cm1[0], -685.7634);
+        assert_eq!(g.frequencies_cm1[5], 3708.4860);
+        assert_eq!(g.ir_intensities_km_mol[5], 23.1849);
+        assert!(parse_gaussian_log(&text.replace("Atom AN", "Atom\tAN")).is_ok());
+        let missing = text.replacen("Atom AN", "unrelated", 1);
+        assert!(parse_gaussian_log(&missing).unwrap_err().contains("displacement table"));
     }
 
     #[test]

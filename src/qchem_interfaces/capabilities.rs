@@ -136,6 +136,12 @@ pub fn capabilities(program: QcProgram) -> Capabilities {
             hessian: HessianKind::Analytic,
             ir_intensities: false,
         },
+        QcProgram::So3lr => Capabilities {
+            launch: Launch::Python { module: "so3lr" },
+            own_optimiser: true,
+            hessian: HessianKind::Analytic,
+            ir_intensities: false,
+        },
         // Psi4, reached by its own executable. That binary carries its own
         // environment, which is why this route works whatever Beavyr was
         // launched from.

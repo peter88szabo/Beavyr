@@ -115,7 +115,9 @@ pub(super) fn run(
         program: program.label().into(),
         method: method
             .map(|m| {
-                if m == QcMethod::Dft {
+                if m == QcMethod::So3lr {
+                    config.so3lr.model.keyword().to_string()
+                } else if m == QcMethod::Dft {
                     config.functional.clone()
                 } else {
                     m.label().into()
@@ -192,6 +194,7 @@ pub(super) fn run(
             child,
             evaluations: 0,
             cached: None,
+            so3lr: None,
         };
         compute(&mut objective, &coordinates, &mut report, dir, cancel)
     };

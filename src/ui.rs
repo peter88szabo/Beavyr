@@ -412,36 +412,14 @@ pub fn ui_panel(
                         crate::project::menu(ui, &mut project);
                         crate::animation_export::button(ui);
                         crate::saved_views::button(ui);
-                        if ui.add(crate::ui_style::primary("Open structure…")).clicked_once() {
-                            let dlg = crate::recent_dir::open()
-                                .add_filter("Structures and ORCA outputs", &["xyz", "pdb", "ent", "cif", "mmcif", "out", "log", "OUT", "LOG"])
-                                .add_filter("ORCA output", &["out", "log", "OUT", "LOG"]);
-                            if let Some(path) = crate::recent_dir::pick_file(dlg) {
-                                if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("out") || ext.eq_ignore_ascii_case("log")) {
-                                    orca_output.pending = Some(path);
-                                    return;
-                                }
-                                let previous = structure_history.before(&mol, &traj);
-                                match load_xyz_from_path(
-                                    &path,
-                                    &mut xyz_buf,
-                                    &mut traj,
-                                    &mut mol,
-                                    &mut settings,
-                                    &mut cam,
-                                    &mut ev_changed,
-                                ) {
-                                    Ok(_) => {
-                                        xtb_freq_panel_state.selected_mode = None;
-                                        let name =
-                                            path.file_name().unwrap_or_default().to_string_lossy();
-                                        structure_history.replaced(previous, &mol, &traj, &name);
-                                    }
-                                    Err(error) => xyz_buf.warning = Some(error),
-                                }
+                        if ui.add(crate::ui_style::primary(crate::open_file::LABEL))
+                            .on_hover_text("Structures, trajectories, calculation outputs, Hessians, gradients and Molden orbitals")
+                            .clicked_once()
+                        {
+                            if let Some(path) = crate::open_file::pick() {
+                                orca_output.pending = Some(path);
                             }
                         }
-
                         orca_output.button(ui);
                     });
                     // The coordinate actions on a row of their own.
@@ -694,9 +672,10 @@ pub fn ui_panel(
             // Closing the window stops any mode animation it started and puts
             // the equilibrium geometry back, so the user is not left hunting a
             // long mode list for the row whose Stop button is live.
+            let had_mode = xtb_freq_panel_state.selected_mode.is_some();
             crate::qchem_interfaces::xtb_freq::stop_animation_when_panel_closes(
                 &mut xtb_freq_panel_state,
-                &xtb_freq_task,
+                &mut xtb_freq_task,
                 &mut traj,
                 open[Tab::Vibrations.index()],
             );
@@ -739,6 +718,13 @@ pub fn ui_panel(
                     }
                 },
             );
+            // Stopped players do not advance. Apply the equilibrium frame
+            // immediately instead of leaving a displaced mode on screen.
+            if had_mode && !traj.playing && traj.last_applied.is_none() && !traj.frames.is_empty() {
+                trajectory::apply_current_frame(
+                    &mut traj, &mut mol, &mut settings, &mut ev_changed, false, None,
+                );
+            }
             // ===========================
             // 1c-bis) UV-Vis / TD-DFT
             // ===========================
@@ -1863,15 +1849,19 @@ pub fn ui_panel(
             uvvis: &mut uvvis_state,
             layout: &mut ui_layout,
         };
-        match orca_output.load(&path, targets, &mut ev_changed) {
-            Ok(_) => ctx.data_mut(|d| d.insert_persisted(egui::Id::new("xyz_edit_mode"), false)),
-            Err(error) => crate::runtime_warning::push(ctx, "Cannot open ORCA output", &error),
+        match crate::open_file::load(&path, targets, &mut orca_output, &mut orbital_state, &mut ev_changed) {
+            Ok(true) => ctx.data_mut(|d| d.insert_persisted(egui::Id::new("xyz_edit_mode"), false)),
+            Ok(false) => {}
+            Err(error) => crate::runtime_warning::push(ctx, "Cannot open file", &error),
         }
     }
     if let Some(rect) = orca_output.window(
         ctx, &mol, &mut ui_layout, &xtb_panel_state, &mut orbital_state, &xtb_freq_task, &uvvis_state,
         xtb_freq_panel_state.selected_mode.is_some() && traj.playing,
     ) {
+        window_rects.push(rect);
+    }
+    if let Some(rect) = orca_output.text_window(ctx) {
         window_rects.push(rect);
     }
     trajectory::controls::stop_when_panel_closes(
@@ -2170,6 +2160,7 @@ pub fn ui_panel(
 
     if !ui_layout.builder_open {
         zmat_state.cleanup.cancel();
+        zmat_state.chelating = None;
     }
 
     if crate::calculation_geometry::finish_display_removal(

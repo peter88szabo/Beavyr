@@ -143,6 +143,7 @@ pub fn ts_supported(program: QcProgram) -> bool {
             | QcProgram::Psi4
             | QcProgram::Psi4Py
             | QcProgram::PySCF
+            | QcProgram::So3lr
             | QcProgram::Behemoth
             | QcProgram::Xtb
     )

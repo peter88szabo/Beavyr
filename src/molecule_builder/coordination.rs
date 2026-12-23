@@ -5,7 +5,7 @@ use super::{attach, topology::Topology};
 use crate::molecule::{atomic_number, is_dummy, parse_xyz_angstrom, Molecule};
 use bevy::prelude::{Quat, Vec3};
 
-const SITE: &str = "Coordination site";
+pub(super) const SITE: &str = "Coordination site";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum Shape {
@@ -58,16 +58,38 @@ impl Shape {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Geometry {
+    Standard(Shape),
+    Chelate(super::chelate::Plan),
+    MixedChelates,
+    Sandwich(super::sandwich::Plan),
+    Crown(super::crown::Plan),
+}
+
+impl Geometry {
+    pub fn chelate(self) -> Option<super::chelate::Plan> {
+        match self {
+            Self::Chelate(plan) => Some(plan),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Template {
-    pub shape: Shape,
+    pub geometry: Geometry,
     pub centre: String,
     pub length: f32,
 }
 
 impl Default for Template {
     fn default() -> Self {
-        Self { shape: Shape::default(), centre: "Fe".into(), length: 2.0 }
+        Self {
+            geometry: Geometry::Standard(Shape::default()),
+            centre: "Fe".into(),
+            length: 2.0,
+        }
     }
 }
 
@@ -87,10 +109,24 @@ pub(super) fn vacancies(mol: &Molecule) -> Vec<(usize, usize)> {
     }).collect()
 }
 
+pub(crate) struct Placement {
+    pub centre: usize,
+    /// Complete sandwiches and crown ethers have no placeholder atoms.
+    pub first_site: Option<usize>,
+}
+
 /// Reuse an isolated atom, or count its existing single neighbour as the
-/// first ligand and align the shell to that bond. Never rebuild a host.
-pub(crate) fn place(mol: &mut Molecule, selected: Option<usize>, template: &Template) -> Result<usize, String> {
-    if !template.length.is_finite() || !(0.1..=15.0).contains(&template.length) {
+/// first ligand and align the shell to that bond.
+pub(crate) fn place(
+    mol: &mut Molecule,
+    selected: Option<usize>,
+    template: &Template,
+) -> Result<Placement, String> {
+    if let Geometry::Crown(plan) = template.geometry {
+        return plan.place(mol, selected);
+    } else if let Geometry::Sandwich(plan) = template.geometry {
+        plan.validate()?;
+    } else if !template.length.is_finite() || !(0.1..=15.0).contains(&template.length) {
         return Err("Choose a centre-to-site distance between 0.1 and 15 Å.".into());
     }
     let mut topology = Topology::from_molecule(mol);
@@ -103,25 +139,53 @@ pub(crate) fn place(mol: &mut Molecule, selected: Option<usize>, template: &Temp
         topology.append_atoms(&mol.atoms, None);
         0
     } else {
-        selected.or((mol.atoms.len() == 1).then_some(0))
+        selected
+            .or((mol.atoms.len() == 1).then_some(0))
             .filter(|&i| i < mol.atoms.len() && !is_dummy(&mol.atoms[i]))
             .ok_or("Select a centre atom in the 3D view.")?
     };
     let mut neighbours = topology.bonds.iter().filter_map(|&(a, b, _)| {
-        if a == centre { Some(b) } else if b == centre { Some(a) } else { None }
+        if a == centre {
+            Some(b)
+        } else if b == centre {
+            Some(a)
+        } else {
+            None
+        }
     });
-    let axes = template.shape.directions();
+    let shape = match template.geometry {
+        Geometry::Standard(shape) => shape,
+        Geometry::Chelate(_) => Shape::Octahedral,
+        Geometry::MixedChelates => {
+            if neighbours.next().is_some() {
+                return Err("Choose an isolated centre for mixed chelates.".into());
+            }
+            Shape::Octahedral
+        }
+        Geometry::Crown(_) => unreachable!("crown placement does not require a centre"),
+        Geometry::Sandwich(plan) => {
+            if neighbours.next().is_some() {
+                return Err("Choose an isolated centre for a sandwich complex.".into());
+            }
+            let first_site = plan.append(mol, &mut topology, centre);
+            mol.topology = Some(topology);
+            return Ok(Placement { centre, first_site });
+        }
+    };
+    let axes = shape.directions();
     let origin = mol.pos[centre];
     let (rotation, occupied) = if let Some(i) = neighbours.next() {
         if neighbours.next().is_some() || is_site(mol, i) {
             return Err("Choose an isolated centre or one with a single attached ligand.".into());
         }
-        let axis = (mol.pos[i] - origin).try_normalize().ok_or("The existing bond has zero length.")?;
+        let axis = (mol.pos[i] - origin)
+            .try_normalize()
+            .ok_or("The existing bond has zero length.")?;
         (Quat::from_rotation_arc(axes[0], axis), 1)
     } else {
         // The default camera looks roughly along the body diagonal. Only
         // tetrahedral sites have an axis pointing straight at that camera.
-        let rotation = if template.shape == Shape::Tetrahedral {
+        let rotation = if shape == Shape::Tetrahedral {
             Quat::from_rotation_arc(Vec3::Z, Vec3::ONE.normalize())
         } else {
             Quat::IDENTITY
@@ -139,7 +203,10 @@ pub(crate) fn place(mol: &mut Molecule, selected: Option<usize>, template: &Temp
         a.name = SITE.into();
     }
     mol.topology = Some(topology);
-    Ok(first)
+    Ok(Placement {
+        centre,
+        first_site: Some(first),
+    })
 }
 
 // The donor is at the origin and binds towards -Z. Bond orders describe
@@ -297,7 +364,8 @@ mod tests {
 
     fn skeleton(shape: Shape) -> Molecule {
         let mut mol = Molecule::empty();
-        assert_eq!(place(&mut mol, None, &Template {shape, ..Default::default()}).unwrap(), 1);
+        let template = Template { geometry: Geometry::Standard(shape), ..Default::default() };
+        assert_eq!(place(&mut mol, None, &template).unwrap().first_site, Some(1));
         mol.recompute_bonds(1.3, 3.0);
         mol
     }
@@ -336,7 +404,7 @@ mod tests {
     fn existing_bond_sets_the_axis_without_moving_the_host_or_overfilling() {
         let mut mol = Molecule::from_xyz("Cl 4 5 6\nPt 4 7.3 6");
         let before = mol.pos.clone();
-        let template = Template { shape: Shape::SquarePlanar, length: 2.3, ..Default::default() };
+        let template = Template { geometry: Geometry::Standard(Shape::SquarePlanar), length: 2.3, ..Default::default() };
         place(&mut mol, Some(1), &template).unwrap();
         assert_eq!(&mol.pos[..2], &before);
         assert_eq!(vacancies(&mol), [(1,2),(1,3),(1,4)]);

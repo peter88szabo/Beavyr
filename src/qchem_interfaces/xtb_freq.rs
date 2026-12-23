@@ -143,6 +143,8 @@ pub struct XtbFrequencyTask {
     /// on screen. A loaded Hessian usually arrives with nothing displayed, and
     /// its modes are meaningless without the structure they belong to.
     pub pending_geometry: Option<(Vec<String>, Vec<Vec3>)>,
+    /// Vibrations borrow the trajectory player until Stop or window close.
+    suspended_path: Option<TrajectoryState>,
 }
 
 /// Portable analysis data, excluding subprocesses and pending UI actions.
@@ -180,6 +182,7 @@ impl XtbFrequencyTask {
         self.last_raw = archive.raw;
         self.last_multiplicity = archive.multiplicity;
         self.pending_geometry = None;
+        self.suspended_path = None;
         self.last_message = None;
         self.last_is_error = false;
     }
@@ -248,6 +251,18 @@ impl FrequencyArchive {
 }
 
 impl FrequencyResult {
+    /// Allow for XYZ rounding while requiring the Hessian's actual frame
+    /// (same atom order and orientation) for displacement vectors.
+    pub(crate) fn matches_geometry(&self, atoms: &[String], positions: &[Vec3]) -> bool {
+        self.atoms == atoms
+            && self.coords_angstrom.len() == positions.len()
+            && self
+                .coords_angstrom
+                .iter()
+                .zip(positions)
+                .all(|(a, b)| a.distance(*b) <= 1e-4)
+    }
+
     /// Whether mode `i` has a displacement vector to animate.
     ///
     /// An imported result lists its source's translation/rotation residuals
@@ -442,6 +457,9 @@ pub(crate) fn run_hess_cancellable(
     match program {
         QcProgram::Mrcc => return Err("Use the Quantum Chemistry panel for MRCC calculations.".into()),
         QcProgram::StdaXtb => return Err("sTDA-xTB calculates spectra only.".into()),
+        QcProgram::So3lr => super::so3lr_run::write_xyz_job(
+            workdir, super::job::JobType::Frequencies, input_xyz, charge, multiplicity, method,
+        )?,
         QcProgram::Orca => {
             let (_, symbols, coords) = parse_xyz_angstrom(input_xyz);
             let flat: Vec<f64> = coords.into_iter().flatten().collect();
@@ -561,6 +579,7 @@ pub(crate) fn run_hess_cancellable(
         ),
         QcProgram::Orca => super::orca_run::run_command(binary, workdir),
         QcProgram::PySCF => super::pyscf_run::run_command(workdir),
+        QcProgram::So3lr => super::so3lr_run::command(workdir, false),
         QcProgram::SparrowPy => super::sparrow_run::run_command(workdir),
         QcProgram::Psi4 | QcProgram::Psi4Py => super::psi4_run::run_command(
             super::xtb_optimize::psi4_route(program),
@@ -608,6 +627,9 @@ pub(crate) fn run_hess_cancellable(
             fs::read_to_string(super::orca_run::job_files(workdir).output).unwrap_or_default();
         super::orca_run::check_output(&output_text, status.success())?;
     } else if !status.success() {
+        if program == QcProgram::So3lr {
+            return Err(super::so3lr_run::failure(&workdir.join("xtb.stderr")));
+        }
         if program == QcProgram::SparrowPy {
         // Sparrow has no frequency analysis; it hands over the matrix and
         // Beavyr's own projection and eigensolver do the rest.
@@ -687,6 +709,21 @@ pub(crate) fn run_hess_cancellable(
             gradient_bohr: None,
             masses_amu: Some(hess.masses_amu),
             ir_intensities_km_mol: (!intensities.is_empty()).then_some(intensities),
+        });
+    }
+
+    if program == QcProgram::So3lr {
+        let (_, symbols, coords) = parse_xyz_angstrom(input_xyz);
+        let log = fs::read_to_string(&stdout_path).map_err(|e| e.to_string())?;
+        let text = fs::read_to_string(workdir.join(super::so3lr_run::HESSIAN))
+            .map_err(|e| format!("Cannot read the SO3LR Hessian: {e}"))?;
+        let hessian = parse_turbomole_hessian(&text, symbols.len())?;
+        let (_, gradient) = super::gradient::read(program, workdir, symbols.len(), &log)?;
+        return Ok(RawFrequencyOutput {
+            atoms: symbols,
+            coords_bohr: coords.into_iter().flatten().map(|x| x * ANGSTROM_TO_BOHR).collect(),
+            hessian, gradient_bohr: Some(gradient), vib_lines: Vec::new(),
+            masses_amu: None, ir_intensities_km_mol: None,
         });
     }
 
@@ -1085,7 +1122,7 @@ pub(crate) fn load_orca_modes(
         return Ok(false);
     }
     let source = orca_source(output)?;
-    let ok = adopt_hessian(source, None, path, panel, task);
+    let ok = adopt_hessian(source, None, path, 1, panel, task);
     task.pending_geometry = None;
     if ok {
         Ok(true)
@@ -1273,7 +1310,13 @@ fn read_hessian_file(path: &Path) -> Result<(HessianSource, Option<f64>), String
             ir_intensities_km_mol: g.ir_intensities_km_mol,
             modes: g.modes,
             low_frequencies_cm1: g.low_frequencies_cm1,
-            program: "Gaussian".to_string(),
+            program: if text.lines().take(12).any(|line| {
+                line.trim().eq_ignore_ascii_case("frequency output generated by the xtb code")
+            }) {
+                "xTB".into()
+            } else {
+                "Gaussian".into()
+            },
             reported_multiplicity: None,
             reported_modes: None,
         };
@@ -1289,6 +1332,10 @@ fn read_hessian_file(path: &Path) -> Result<(HessianSource, Option<f64>), String
 
     let hess = super::hessian_io::parse(&text, None)
         .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(calculated_source(hess))
+}
+
+fn calculated_source(hess: super::hessian_io::HessianData) -> (HessianSource, Option<f64>) {
     let raw = RawFrequencyOutput {
         atoms: hess.atoms,
         coords_bohr: hess.coords_bohr,
@@ -1298,7 +1345,10 @@ fn read_hessian_file(path: &Path) -> Result<(HessianSource, Option<f64>), String
         masses_amu: Some(hess.masses_amu),
         ir_intensities_km_mol: (!hess.ir_intensities.is_empty()).then_some(hess.ir_intensities),
     };
-    Ok((HessianSource::Computed(Box::new(raw)), hess.frequency_scale_factor))
+    (
+        HessianSource::Computed(Box::new(raw)),
+        hess.frequency_scale_factor,
+    )
 }
 
 pub fn animate_mode(
@@ -1368,6 +1418,59 @@ pub fn stop_mode_animation(
     traj.overlay_dirty = true;
 }
 
+fn start_panel_mode(
+    panel: &mut XtbFreqPanelState,
+    result: &FrequencyResult,
+    traj: &mut TrajectoryState,
+    saved: &mut Option<TrajectoryState>,
+    mode: usize,
+) {
+    if panel.selected_mode.is_none() {
+        // Move the existing optimization into temporary storage. Switching
+        // modes must not replace that path with an animation of the first mode.
+        let matches = traj.mode == PlaybackMode::Once
+            && traj.frames.len() > 1
+            && traj
+                .frames
+                .last()
+                .is_some_and(|f| result.matches_geometry(&f.atoms, &f.pos));
+        *saved = matches.then(|| std::mem::take(traj));
+    }
+    panel.selected_mode = Some(mode);
+    load_mode_animation(
+        traj,
+        &result.atoms,
+        &result.coords_angstrom,
+        &result.modes,
+        mode,
+        panel.mode_amplitude_angstrom,
+        panel.mode_speed_fps,
+    );
+}
+
+fn finish_panel_mode(
+    panel: &mut XtbFreqPanelState,
+    result: &FrequencyResult,
+    traj: &mut TrajectoryState,
+    saved: &mut Option<TrajectoryState>,
+) {
+    if let Some(path) = saved.take().filter(|path| {
+        path.frames
+            .last()
+            .is_some_and(|f| result.matches_geometry(&f.atoms, &f.pos))
+    }) {
+        *traj = path;
+        traj.current_frame = traj.frames.len() - 1;
+        traj.playing = false;
+        traj.accum = 0.0;
+        traj.last_applied = None;
+        traj.overlay_dirty = true;
+        panel.selected_mode = None;
+    } else {
+        stop_mode_animation(traj, &result.atoms, &result.coords_angstrom);
+    }
+}
+
 /// Stops a mode animation when the frequency window is closed.
 ///
 /// Closing the window used to leave the animation running, with the molecule
@@ -1385,15 +1488,19 @@ pub fn stop_mode_animation(
 /// Call this every frame with the window's current open state.
 pub fn stop_animation_when_panel_closes(
     freq_panel: &mut XtbFreqPanelState,
-    freq_task: &XtbFrequencyTask,
+    freq_task: &mut XtbFrequencyTask,
     traj: &mut TrajectoryState,
     is_open: bool,
 ) {
     let was_open = freq_panel.was_open;
     freq_panel.was_open = is_open;
+    if freq_panel.selected_mode.is_none() {
+        // Opening another structure or trajectory releases the old one.
+        freq_task.suspended_path = None;
+    }
     if was_open && !is_open {
         if let (Some(_), Some(result)) = (freq_panel.selected_mode, &freq_task.result) {
-            stop_mode_animation(traj, &result.atoms, &result.coords_angstrom);
+            finish_panel_mode(freq_panel, result, traj, &mut freq_task.suspended_path);
             // Forgotten as well as stopped, so reopening the window does not
             // show a Stop button for a mode that is no longer moving.
             freq_panel.selected_mode = None;
@@ -1691,20 +1798,16 @@ pub(crate) fn load_hessian_from_path(
             return false;
         }
     };
-    adopt_hessian(source, file_scale, path, freq_panel, freq_task)
+    adopt_hessian(source, file_scale, path, 1, freq_panel, freq_task)
 }
 
-/// A bare `$hessian` matrix, loaded against the geometry it was computed at.
-///
-/// Sparrow, PySCF, DREIDING, xTB and Behemoth all hand the Quantum Chemistry
-/// panel their matrix this way. It carries no atoms and no coordinates of its
-/// own, so the ORCA/Gaussian reader above refused every one of them and their
-/// frequency jobs never reached the Vibrations panel. The caller supplies the
-/// geometry, which it has: it is the structure it sent.
-pub(crate) fn load_bare_hessian_from_path(
+/// A calculation can return either a complete Hessian or just a matrix.
+/// Embedded atoms, masses and coordinates take precedence over the fallback.
+pub(crate) fn load_calculation_hessian(
     path: &std::path::Path,
     atoms: &[String],
     coords_angstrom: &[f64],
+    multiplicity: i32,
     freq_panel: &mut XtbFreqPanelState,
     freq_task: &mut XtbFrequencyTask,
 ) -> bool {
@@ -1716,23 +1819,8 @@ pub(crate) fn load_bare_hessian_from_path(
             return false;
         }
     };
-    let scale = hess.frequency_scale_factor;
-    let raw = RawFrequencyOutput {
-        atoms: hess.atoms,
-        coords_bohr: hess.coords_bohr,
-        hessian: hess.hessian,
-        vib_lines: Vec::new(),
-        gradient_bohr: None,
-        masses_amu: Some(hess.masses_amu),
-        ir_intensities_km_mol: (!hess.ir_intensities.is_empty()).then_some(hess.ir_intensities),
-    };
-    adopt_hessian(
-        HessianSource::Computed(Box::new(raw)),
-        scale,
-        path,
-        freq_panel,
-        freq_task,
-    )
+    let (source, scale) = calculated_source(hess);
+    adopt_hessian(source, scale, path, multiplicity, freq_panel, freq_task)
 }
 
 /// Take a loaded Hessian into the Vibrations panel and analyse it.
@@ -1740,6 +1828,7 @@ fn adopt_hessian(
     source: HessianSource,
     file_scale: Option<f64>,
     path: &std::path::Path,
+    multiplicity: i32,
     freq_panel: &mut XtbFreqPanelState,
     freq_task: &mut XtbFrequencyTask,
 ) -> bool {
@@ -1750,7 +1839,7 @@ fn adopt_hessian(
             freq_panel.frequency_scale = 1.0;
             data.reported_multiplicity.unwrap_or(1)
         }
-        _ => 1,
+        _ => multiplicity.max(1),
     };
     if let Some(scale) = file_scale {
         freq_panel.frequency_scale = scale;
@@ -2431,17 +2520,12 @@ fn frequency_panel_body(
                             );
                         if button.clicked() {
                             if is_animating_this_row {
-                                stop_mode_animation(traj, &result.atoms, &result.coords_angstrom);
+                                finish_panel_mode(
+                                    freq_panel, result, traj, &mut freq_task.suspended_path,
+                                );
                             } else {
-                                freq_panel.selected_mode = Some(i);
-                                load_mode_animation(
-                                    traj,
-                                    &result.atoms,
-                                    &result.coords_angstrom,
-                                    &result.modes,
-                                    i,
-                                    freq_panel.mode_amplitude_angstrom,
-                                    freq_panel.mode_speed_fps,
+                                start_panel_mode(
+                                    freq_panel, result, traj, &mut freq_task.suspended_path, i,
                                 );
                             }
                         }
@@ -2491,10 +2575,11 @@ fn frequency_panel_body(
                 traj.fps = freq_panel.mode_speed_fps;
             }
         });
-        ui.weak(
-            "Animating a mode replaces whatever trajectory was loaded (e.g. an \
-             optimization path) and loops, since a vibration genuinely repeats.",
-        );
+        if freq_task.suspended_path.is_some() {
+            ui.weak("Stop the vibration or close this panel to restore the optimization path.");
+        } else {
+            ui.weak("The trajectory player loops the selected vibration.");
+        }
     }
 
     let ctx = ui.ctx().clone();
@@ -2918,6 +3003,53 @@ mod tests {
         );
     }
 
+    #[test]
+    fn opt_freq_path_survives_mode_changes_stop_and_panel_close() {
+        let result = loaded_ts();
+        let mut task = XtbFrequencyTask::default();
+        let mut panel = XtbFreqPanelState::default();
+        let mut traj = TrajectoryState::default();
+        let last = TrajectoryFrame {
+            atoms: result.atoms.clone(),
+            pos: result.coords_angstrom.clone(),
+            metadata: Default::default(),
+        };
+        let mut first = last.clone();
+        first.pos[0].x += 0.1;
+        traj.frames = vec![first.clone(), last.clone()];
+        traj.fps = 7.;
+        traj.fixed_bonds = true;
+        traj.current_frame = 1;
+        let first_mode = result.positive_indices[0];
+        let second_mode = *result.positive_indices.last().unwrap();
+        task.result = Some(result);
+        for close in [false, true] {
+            stop_animation_when_panel_closes(&mut panel, &mut task, &mut traj, true);
+            let result = task.result.as_ref().unwrap();
+            for mode in [first_mode, second_mode] {
+                start_panel_mode(&mut panel, result, &mut traj, &mut task.suspended_path, mode);
+                assert!(traj.playing && !traj.fixed_bonds);
+                assert_eq!(traj.mode, PlaybackMode::Loop);
+                assert_eq!(task.suspended_path.as_ref().unwrap().frames.len(), 2);
+            }
+            if close {
+                stop_animation_when_panel_closes(&mut panel, &mut task, &mut traj, false);
+            } else {
+                finish_panel_mode(&mut panel, result, &mut traj, &mut task.suspended_path);
+            }
+            assert!(panel.selected_mode.is_none());
+            assert!(task.suspended_path.is_none());
+            assert!(!traj.playing && traj.fixed_bonds);
+            assert_eq!(traj.fps, 7.);
+            assert_eq!(traj.mode, PlaybackMode::Once);
+            assert_eq!(traj.current_frame, 1);
+            assert_eq!(traj.last_applied, None);
+            assert_eq!(traj.frames.len(), 2);
+            assert_eq!(traj.frames[0].pos, first.pos);
+            assert_eq!(traj.frames[1].pos, last.pos);
+        }
+    }
+
     /// Closing the window stops the animation it started and restores the
     /// equilibrium geometry, so the user does not have to find the one row of
     /// a long mode list whose Stop button is live.
@@ -2945,9 +3077,9 @@ mod tests {
         assert!(traj.frames.len() > 1);
 
         // The window is open for a frame, then closed.
-        stop_animation_when_panel_closes(&mut panel, &task, &mut traj, true);
+        stop_animation_when_panel_closes(&mut panel, &mut task, &mut traj, true);
         assert!(traj.playing, "still open, still animating");
-        stop_animation_when_panel_closes(&mut panel, &task, &mut traj, false);
+        stop_animation_when_panel_closes(&mut panel, &mut task, &mut traj, false);
 
         assert!(!traj.playing, "closing the window stops the animation");
         assert_eq!(traj.frames.len(), 1, "one undistorted frame remains");
@@ -2978,8 +3110,8 @@ mod tests {
         // No mode was ever animated from this panel.
         assert!(panel.selected_mode.is_none());
 
-        stop_animation_when_panel_closes(&mut panel, &task, &mut traj, true);
-        stop_animation_when_panel_closes(&mut panel, &task, &mut traj, false);
+        stop_animation_when_panel_closes(&mut panel, &mut task, &mut traj, true);
+        stop_animation_when_panel_closes(&mut panel, &mut task, &mut traj, false);
         assert!(traj.playing, "an unrelated trajectory keeps playing");
         assert_eq!(traj.frames.len(), 2);
         let _ = &mut task;
@@ -2999,14 +3131,14 @@ mod tests {
         task.result = Some(result);
 
         // Stays closed: nothing to do, and no animation to disturb.
-        stop_animation_when_panel_closes(&mut panel, &task, &mut traj, false);
-        stop_animation_when_panel_closes(&mut panel, &task, &mut traj, false);
+        stop_animation_when_panel_closes(&mut panel, &mut task, &mut traj, false);
+        stop_animation_when_panel_closes(&mut panel, &mut task, &mut traj, false);
 
         // Opened, then an animation started, and it survives staying open.
-        stop_animation_when_panel_closes(&mut panel, &task, &mut traj, true);
+        stop_animation_when_panel_closes(&mut panel, &mut task, &mut traj, true);
         load_mode_animation(&mut traj, &atoms, &coords, &modes, mode, 0.3, 60.0);
         panel.selected_mode = Some(mode);
-        stop_animation_when_panel_closes(&mut panel, &task, &mut traj, true);
+        stop_animation_when_panel_closes(&mut panel, &mut task, &mut traj, true);
         assert!(traj.playing, "staying open keeps it running");
     }
 
@@ -4107,10 +4239,11 @@ mod tests {
         let mut panel = XtbFreqPanelState::default();
         let mut task = XtbFrequencyTask::default();
         assert!(
-            load_bare_hessian_from_path(&path, &atoms, &coords, &mut panel, &mut task),
+            load_calculation_hessian(&path, &atoms, &coords, 3, &mut panel, &mut task),
             "{:?}",
             task.last_message
         );
+        assert_eq!(task.last_multiplicity, 3);
         let result = task.result.as_ref().expect("an analysis");
         assert_eq!(result.atoms.len(), 4);
     }

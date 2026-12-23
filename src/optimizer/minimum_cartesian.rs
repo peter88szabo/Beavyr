@@ -277,40 +277,49 @@ fn bfgs_inverse_update(h_inv: &mut Array2<f64>, step: &[f64], y: &[f64]) {
     }
 }
 
+struct AcceptedStep {
+    x: Vec<f64>,
+    energy: f64,
+    gradient: Vec<f64>,
+    displacement: Vec<f64>,
+}
+
 fn line_search_cartesian<O: Objective>(
     obj: &mut O,
     x: &[f64],
     energy: f64,
-    grad: &[f64],
     step: &[f64],
-    min_scale: f64,
-) -> Result<(Vec<f64>, f64, Vec<f64>, Vec<f64>, f64)> {
+    opts: &CartesianMinimumOptions,
+) -> Result<Option<AcceptedStep>> {
     let mut scale = 1.0;
-    let directional = dot(grad, step);
-    while scale >= min_scale {
+    while scale >= opts.min_line_search_scale {
         let trial_x: Vec<f64> = x
             .iter()
             .zip(step.iter())
             .map(|(xi, si)| xi + scale * si)
             .collect::<Vec<_>>();
-        let mut trial_grad = vec![0.0; x.len()];
-        let trial_energy = obj.energy_gradient(&trial_x, &mut trial_grad)?;
-        if trial_energy <= energy + 1.0e-4 * scale * directional || trial_energy < energy {
-            let accepted: Vec<f64> = step.iter().map(|v| scale * v).collect::<Vec<_>>();
-            return Ok((trial_x, trial_energy, trial_grad, accepted, scale));
+        if trial_x.iter().any(|v| !v.is_finite()) {
+            bail!("Non-finite Cartesian trial geometry");
+        }
+        let mut gradient = vec![0.0; x.len()];
+        let trial_energy = obj.energy_gradient(&trial_x, &mut gradient)?;
+        if !trial_energy.is_finite() || gradient.iter().any(|g| !g.is_finite()) {
+            bail!("Non-finite energy or gradient during the Cartesian line search");
+        }
+        if trial_energy <= energy {
+            let displacement: Vec<_> = step.iter().map(|v| scale * v).collect();
+            if trial_energy < energy || converged(0.0, &displacement, &gradient, opts) {
+                return Ok(Some(AcceptedStep {
+                    x: trial_x,
+                    energy: trial_energy,
+                    gradient,
+                    displacement,
+                }));
+            }
         }
         scale *= 0.5;
     }
-
-    let trial_x: Vec<f64> = x
-        .iter()
-        .zip(step.iter())
-        .map(|(xi, si)| xi + scale * si)
-        .collect::<Vec<_>>();
-    let mut trial_grad = vec![0.0; x.len()];
-    let trial_energy = obj.energy_gradient(&trial_x, &mut trial_grad)?;
-    let accepted: Vec<f64> = step.iter().map(|v| scale * v).collect::<Vec<_>>();
-    Ok((trial_x, trial_energy, trial_grad, accepted, scale))
+    Ok(None)
 }
 
 pub fn minimize_cartesian<O: Objective>(
@@ -321,10 +330,16 @@ pub fn minimize_cartesian<O: Objective>(
     if x.is_empty() || x.len() % 3 != 0 {
         bail!("Cartesian optimizer requires a non-empty 3N coordinate vector");
     }
+    if !(opts.min_line_search_scale > 0.0 && opts.min_line_search_scale <= 1.0) {
+        bail!("Invalid minimum line-search scale");
+    }
     let ndim = x.len();
     let mut h_inv = Array2::<f64>::eye(ndim);
     let mut grad = vec![0.0; ndim];
     let mut energy = obj.energy_gradient(&x, &mut grad)?;
+    if !energy.is_finite() || grad.iter().any(|g| !g.is_finite()) {
+        bail!("Non-finite energy or gradient at the starting geometry");
+    }
     let mut previous_x: Option<Vec<f64>> = None;
     let mut previous_grad: Option<Vec<f64>> = None;
     let mut trajectory = vec![x.clone()];
@@ -334,6 +349,7 @@ pub fn minimize_cartesian<O: Objective>(
         print_header(&opts);
     }
 
+    let mut message = "Maximum optimization steps reached without convergence.";
     for cycle in 1..=opts.max_cycles {
         let mut step: Vec<f64> = match opts.method {
             CartesianMinimumMethod::SteepestDescent => {
@@ -370,6 +386,12 @@ pub fn minimize_cartesian<O: Objective>(
                             }
                         }
                     };
+                    // Negative curvature would turn either two-point step uphill.
+                    let alpha = if alpha > 0.0 && alpha.is_finite() {
+                        alpha
+                    } else {
+                        0.7
+                    };
                     grad.iter().map(|g| -alpha * g).collect::<Vec<_>>()
                 } else {
                     grad.iter().map(|g| -0.7 * g).collect::<Vec<_>>()
@@ -382,11 +404,16 @@ pub fn minimize_cartesian<O: Objective>(
         };
         step_limit(&mut step, opts.step_max_component);
 
-        let old_x = x.clone();
-        let old_grad = grad.clone();
-        let old_energy = energy;
-        let (trial_x, trial_energy, trial_grad, accepted_step, _scale) =
-            line_search_cartesian(obj, &x, energy, &grad, &step, opts.min_line_search_scale)?;
+        let Some(AcceptedStep {
+            x: trial_x,
+            energy: trial_energy,
+            gradient: trial_grad,
+            displacement: accepted_step,
+        }) = line_search_cartesian(obj, &x, energy, &step, &opts)?
+        else {
+            message = "No downhill Cartesian step found. Kept the last accepted geometry.";
+            break;
+        };
         let energy_change = trial_energy - energy;
 
         if opts.verbosity > 0 {
@@ -405,14 +432,14 @@ pub fn minimize_cartesian<O: Objective>(
         if opts.method == CartesianMinimumMethod::Bfgs {
             let y: Vec<f64> = trial_grad
                 .iter()
-                .zip(old_grad.iter())
+                .zip(grad.iter())
                 .map(|(g, og)| g - og)
                 .collect::<Vec<_>>();
             bfgs_inverse_update(&mut h_inv, &accepted_step, &y);
         }
 
-        previous_x = Some(old_x);
-        previous_grad = Some(old_grad);
+        previous_x = Some(x);
+        previous_grad = Some(grad);
         x = trial_x;
         energy = trial_energy;
         grad = trial_grad;
@@ -434,17 +461,10 @@ pub fn minimize_cartesian<O: Objective>(
                 trajectory_energies,
             });
         }
-
-        if opts.min_line_search_scale > 0.0 && energy > old_energy {
-            h_inv = Array2::<f64>::eye(ndim);
-        }
     }
 
     if opts.verbosity > 0 {
-        print_optimization_status(
-            false,
-            "Maximum optimization steps reached without convergence.",
-        );
+        print_optimization_status(false, message);
     }
 
     Ok(CartesianMinimumResult {
@@ -452,8 +472,8 @@ pub fn minimize_cartesian<O: Objective>(
         energy,
         gradient: grad,
         converged: false,
-        cycles: opts.max_cycles,
-        message: "Maximum optimization steps reached without convergence.".to_string(),
+        cycles: trajectory.len() - 1,
+        message: message.to_string(),
         trajectory,
         trajectory_energies,
     })
@@ -462,6 +482,34 @@ pub fn minimize_cartesian<O: Objective>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exhausted_cartesian_search_keeps_only_accepted_steps() {
+        struct Uphill;
+        impl Objective for Uphill {
+            fn energy(&mut self, x: &[f64]) -> Result<f64> {
+                Ok(x[0].abs())
+            }
+            fn gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<()> {
+                if x[0] == 0.0 {
+                    grad[0] = 1.0;
+                }
+                Ok(())
+            }
+        }
+        let opts = CartesianMinimumOptions {
+            verbosity: 0,
+            max_cycles: 2,
+            min_line_search_scale: 1e-5,
+            ..Default::default()
+        };
+        let r = minimize_cartesian(vec![0.; 3], &mut Uphill, opts).unwrap();
+        assert!(!r.converged);
+        assert!(r.message.contains("No downhill Cartesian step"));
+        assert_eq!(r.x, [0.; 3]);
+        assert_eq!(r.trajectory_energies, [0.]);
+        assert_eq!(r.cycles, 0);
+    }
 
     #[test]
     fn rank_two_bfgs_matches_dense_formula_and_secant_condition() {

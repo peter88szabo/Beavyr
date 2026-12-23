@@ -58,6 +58,10 @@ fn target(panel: &QcPanelState) -> Option<Target> {
             Target::Minimum
         });
     }
+    // FIRE's only convergence test is the force control on its own row.
+    if panel.program == QcProgram::So3lr {
+        return None;
+    }
     Some(if panel.program == QcProgram::Xtb {
         Target::Xtb
     } else {

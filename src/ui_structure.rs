@@ -19,7 +19,7 @@ pub fn summary(ui: &mut egui::Ui, composition: &Composition, file: Option<&Path>
             "Molecular weight unavailable — unknown elements: {}",
             composition.unknown.join(", ")
         ),
-        None => "Open an XYZ file or paste coordinates to begin.".to_string(),
+        None => "Use Open File or paste coordinates to begin.".to_string(),
     };
     if let Some(path) = file {
         details.push_str(&format!("\nFile: {}", path.display()));
@@ -152,7 +152,7 @@ mod tests {
                     "Structure layout check",
                     |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            for label in ["Project", "Open structure…"] {
+                            for label in ["Project", crate::open_file::LABEL] {
                                 let _ = ui.button(label);
                             }
                         });

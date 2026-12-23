@@ -13,8 +13,9 @@
 use bevy_egui::egui;
 
 use super::run::QcRunOutput;
-use crate::qchem_interfaces::behemoth::parse_trajectory_energies;
+use crate::qchem_interfaces::xtb_optimize::history_from_beavyr_trajectory;
 use crate::qchem_interfaces::job::SummaryKind;
+use crate::qchem_interfaces::program::QcProgram;
 
 /// Hartree to kJ/mol, for showing a step's energy change in units a chemist
 /// reads without converting.
@@ -71,6 +72,7 @@ pub fn summary_window(
                         .show(ui, |ui| scf_table(ui, output));
                     }
                 }
+                SummaryKind::ScfOnly if output.program == QcProgram::So3lr => {}
                 SummaryKind::ScfOnly => scf_table(ui, output),
             }
 
@@ -257,6 +259,20 @@ fn header(ui: &mut egui::Ui, output: &QcRunOutput, duration: Option<std::time::D
         }
     });
 
+    if output.program == QcProgram::So3lr {
+        // A potential has no SCF history. Identify the actual weights used by
+        // the run, including when the input was edited after generation.
+        for line in output.log.lines().filter(|line| {
+            line.starts_with("SO3LR ") && line.ends_with(" float64")
+                || line.starts_with("Beavyr search with ")
+                || line.starts_with("FIRE steps ")
+                || line.starts_with("Original SO3LR energies ")
+                || line.starts_with("Frequencies skipped ")
+        }) {
+            ui.small(line);
+        }
+    }
+
     match output.converged {
         Some(true) => {
             ui.colored_label(egui::Color32::from_rgb(120, 190, 120), "Converged.");
@@ -281,13 +297,13 @@ fn geometry_cycles(ui: &mut egui::Ui, output: &QcRunOutput) {
         ui.weak("No optimization path was recorded.");
         return;
     };
-    let energies = parse_trajectory_energies(text);
-    if energies.is_empty() {
+    let history = history_from_beavyr_trajectory(text);
+    if history.is_empty() {
         ui.weak("No optimization path was recorded.");
         return;
     }
 
-    ui.strong(format!("Geometry cycles ({})", energies.len()));
+    ui.strong(format!("Geometry frames ({})", history.len()));
     egui::Grid::new("qc_geometry_cycles")
         .striped(true)
         .num_columns(3)
@@ -297,13 +313,14 @@ fn geometry_cycles(ui: &mut egui::Ui, output: &QcRunOutput) {
             ui.strong("dE [kJ/mol]");
             ui.end_row();
 
-            for (index, energy) in energies.iter().enumerate() {
-                ui.label(format!("{}", index + 1));
+            for (index, point) in history.iter().enumerate() {
+                let energy = point.energy_hartree;
+                ui.label(point.iteration.to_string());
                 ui.label(format!("{energy:.10}"));
                 if index == 0 {
                     ui.label("\u{2014}");
                 } else {
-                    let change = (energy - energies[index - 1]) * HARTREE_TO_KJ_MOL;
+                    let change = (energy - history[index - 1].energy_hartree) * HARTREE_TO_KJ_MOL;
                     ui.label(format!("{change:+.4}"));
                 }
                 ui.end_row();
@@ -311,8 +328,8 @@ fn geometry_cycles(ui: &mut egui::Ui, output: &QcRunOutput) {
         });
 
     // The total drop, which is the number worth knowing at a glance.
-    if energies.len() > 1 {
-        let drop = (energies[energies.len() - 1] - energies[0]) * HARTREE_TO_KJ_MOL;
+    if history.len() > 1 {
+        let drop = (history[history.len() - 1].energy_hartree - history[0].energy_hartree) * HARTREE_TO_KJ_MOL;
         ui.weak(format!("Total change: {drop:+.4} kJ/mol"));
     }
 }

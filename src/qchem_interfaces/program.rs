@@ -5,7 +5,7 @@
 //! Beavyr's own build to five dependencies, and means a program that crashes or is cancelled
 //! cannot take the viewport with it.
 //!
-//! Two exceptions, for opposite reasons.
+//! Some backends need no executable path.
 //!
 //! [`QcProgram::Dreiding`], the DREIDING force field, *is* part of Beavyr and runs in this
 //! process. It is offered alongside the external programs because from a user's point of view it
@@ -68,6 +68,8 @@ pub enum QcProgram {
     /// Beavyr does the rest with its own optimiser and its own projection and
     /// eigensolver.
     SparrowPy,
+    /// SO3LR and its Tauri machine-learned potentials, through Python.
+    So3lr,
 }
 
 impl QcProgram {
@@ -75,7 +77,7 @@ impl QcProgram {
     ///
     /// The three that were here first keep their positions, so an existing habit still lands on
     /// the same entry.
-    pub const ALL: [QcProgram; 10] = [
+    pub const ALL: [QcProgram; 11] = [
         QcProgram::Xtb,
         QcProgram::StdaXtb,
         QcProgram::Behemoth,
@@ -86,6 +88,7 @@ impl QcProgram {
         QcProgram::Psi4,
         QcProgram::Psi4Py,
         QcProgram::SparrowPy,
+        QcProgram::So3lr,
     ];
 
     pub fn label(self) -> &'static str {
@@ -100,6 +103,7 @@ impl QcProgram {
             QcProgram::Psi4 => "Psi4",
             QcProgram::Psi4Py => "Psi4 (Python)",
             QcProgram::SparrowPy => "Sparrow (Python)",
+            QcProgram::So3lr => "SO3LR / Tauri",
         }
     }
 
@@ -144,7 +148,8 @@ impl QcProgram {
             QcProgram::Dreiding
             | QcProgram::PySCF
             | QcProgram::Psi4Py
-            | QcProgram::SparrowPy => "",
+            | QcProgram::SparrowPy
+            | QcProgram::So3lr => "",
         }
     }
 
@@ -164,7 +169,8 @@ impl QcProgram {
             QcProgram::Dreiding
             | QcProgram::PySCF
             | QcProgram::Psi4Py
-            | QcProgram::SparrowPy => "",
+            | QcProgram::SparrowPy
+            | QcProgram::So3lr => "",
         }
     }
 }
@@ -181,7 +187,7 @@ mod tests {
 
     #[test]
     fn every_program_is_listed_once_and_described() {
-        assert_eq!(QcProgram::ALL.len(), 10);
+        assert_eq!(QcProgram::ALL.len(), 11);
         for program in QcProgram::ALL {
             assert_eq!(
                 QcProgram::ALL.iter().filter(|&&p| p == program).count(),
@@ -228,6 +234,7 @@ mod tests {
             QcProgram::PySCF,
             QcProgram::Psi4Py,
             QcProgram::SparrowPy,
+            QcProgram::So3lr,
         ] {
             let resolved = resolve_program_executable(program, "")
                 .unwrap_or_else(|e| panic!("{program:?} needs no path: {e}"));

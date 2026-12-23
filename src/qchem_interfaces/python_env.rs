@@ -47,6 +47,12 @@ pub enum PythonEnv {
         executable: String,
         prefix: String,
     },
+    /// Python can find the package but a required component is absent.
+    Incomplete {
+        module: &'static str,
+        executable: String,
+        problem: String,
+    },
     /// Everything is in place.
     Ready {
         module: &'static str,
@@ -76,6 +82,7 @@ impl PythonEnv {
             PythonEnv::ModuleMissing { module, prefix, .. } => {
                 format!("{module} not found in {}", shorten(prefix))
             }
+            PythonEnv::Incomplete { module, .. } => format!("{module} setup incomplete"),
             PythonEnv::Ready { module, version, prefix, .. } => {
                 if version.is_empty() {
                     format!("{module} in {}", shorten(prefix))
@@ -102,6 +109,9 @@ impl PythonEnv {
                  and select the Python interpreter or Environment activation command for the venv, \
                  Conda or micromamba environment containing {module}. Save & Check applies the \
                  setting immediately; no restart is needed."
+            ),
+            PythonEnv::Incomplete { module, executable, problem } => format!(
+                "{module} in {executable} is incomplete. {problem}\n\nChoose a working interpreter in Configure and click Save & Check."
             ),
             PythonEnv::Ready { module, version, executable, prefix } => {
                 let version = if version.is_empty() {
@@ -138,7 +148,7 @@ fn shorten(path: &str) -> String {
 /// producer and the consumer are both ours, and a run directory that is kept
 /// on failure is one a person reads. Every value is on one line after its key.
 fn probe_source(module: &str) -> String {
-    format!(
+    let mut source = format!(
         r#"import sys
 found = False
 version = ""
@@ -158,7 +168,24 @@ print("prefix", sys.prefix)
 print("found", "yes" if found else "no")
 print("version", version)
 "#
-    )
+    );
+    if module == "so3lr" {
+        // Check for the model registry without importing SO3LR or initialising
+        // JAX on the UI thread. Older packages lack the Tauri interface.
+        source.push_str(r#"
+if found:
+    import importlib.machinery
+    package = importlib.util.find_spec("so3lr")
+    paths = package.submodule_search_locations
+    if not paths or not importlib.machinery.PathFinder.find_spec("so3lr.model_registry", paths):
+        print("beavyr_problem Missing SO3LR model registry. Install SO3LR 0.2.1 with the Tauri models.")
+    else:
+        missing = [m for m in ("ase", "jax", "jaxlib", "numpy", "click") if not importlib.util.find_spec(m)]
+        if missing:
+            print("beavyr_problem Missing SO3LR dependencies:", ", ".join(missing))
+"#);
+    }
+    source
 }
 
 /// The value after `key` on its own line, or an empty string.
@@ -206,6 +233,10 @@ pub(crate) fn probe_with_settings(module: &'static str, settings: &launch::Setti
     }
 
     let prefix = field(&stdout, "prefix").to_string();
+    let problem = field(&stdout, "beavyr_problem ");
+    if module == "so3lr" && !problem.is_empty() {
+        return PythonEnv::Incomplete { module, executable, problem: problem.to_owned() };
+    }
     if field(&stdout, "found") == "yes" {
         PythonEnv::Ready {
             module,
@@ -255,6 +286,22 @@ pub fn forget() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn so3lr_preflight_detects_a_legacy_install_without_loading_the_model() {
+        let root = super::super::xtb_optimize::create_xtb_run_dir(&std::env::temp_dir()).unwrap();
+        let package = root.join("so3lr");
+        std::fs::create_dir(&package).unwrap();
+        std::fs::write(package.join("__init__.py"), "raise RuntimeError('Unexpected import')").unwrap();
+        let output = std::process::Command::new(PYTHON).current_dir(&root)
+            .args(["-S", "-c", &probe_source("so3lr")]).output();
+        std::fs::remove_dir_all(&root).unwrap();
+        let Ok(output) = output else { return };
+        assert!(output.status.success());
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(field(&stdout, "found"), "yes");
+        assert!(field(&stdout, "beavyr_problem ").contains("model registry"));
+    }
 
     /// The probe reports a module that is genuinely importable here, together
     /// with the interpreter it used. Run against the real environment rather

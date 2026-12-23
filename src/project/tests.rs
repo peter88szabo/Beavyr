@@ -116,8 +116,8 @@ fn frequency_data_survives_without_source_files() {
     let coords: Vec<f64> = coords.into_iter().flatten().collect();
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h2o2_hessian");
     assert!(
-        crate::qchem_interfaces::xtb_freq::load_bare_hessian_from_path(
-            &path, &atoms, &coords, &mut panel, &mut task
+        crate::qchem_interfaces::xtb_freq::load_calculation_hessian(
+            &path, &atoms, &coords, 1, &mut panel, &mut task
         )
     );
     let frequencies = task.result.as_ref().unwrap().frequencies_cm1.clone();
@@ -282,6 +282,93 @@ fn coordination_vacancies_keep_their_identities_and_radial_bonds_after_project_r
     assert_eq!(restored.pos, mol.pos);
     assert!(!coordination::is_site(restored, 0));
     assert!((1..=6).all(|i| coordination::is_site(restored, i)));
+}
+
+#[test]
+fn chelates_and_half_sandwich_reopen_with_only_vacancies_omitted_from_calculations() {
+    use crate::molecule_builder::{chelate, coordination, sandwich};
+    use coordination::{Geometry, Template};
+
+    let oxalate = Geometry::Chelate(chelate::Plan {
+        ligand: chelate::LIGANDS.iter().find(|l| l.code == "ox").unwrap(),
+        copies: 2,
+        ..Default::default()
+    });
+    // Put the legs first so the ring indices change when they are removed.
+    let stool = Geometry::Sandwich(sandwich::Plan {
+        upper: sandwich::Face::new(sandwich::Group::Legs(3)),
+        ..Default::default()
+    });
+    for (geometry, vacancies, contacts) in [
+        (oxalate, 2, 4),
+        (Geometry::MixedChelates, 2, 4),
+        (stool, 3, 5),
+    ] {
+        let mut world = world();
+        let mut mol = Molecule::empty();
+        let template = Template {
+            geometry,
+            ..Default::default()
+        };
+        let placed = coordination::place(&mut mol, None, &template).unwrap();
+        match geometry {
+            Geometry::Chelate(plan) => {
+                chelate::place(
+                    &mut mol,
+                    placed.centre,
+                    plan,
+                    &[1, 2, 4, 5],
+                    &Default::default(),
+                )
+                .unwrap();
+            }
+            Geometry::MixedChelates => {
+                let mut mixed = chelate::Mixed::new(placed.centre);
+                let ligand = |code| chelate::LIGANDS.iter().find(|l| l.code == code);
+                // Leave the middle pair open to exercise donor and bond remapping.
+                mixed.ligands = [ligand("gly"), None, ligand("impy")];
+                mixed.pairs = [vec![2, 1], vec![3, 4]];
+                mixed.reversed = [true, false, true];
+                mixed.place(&mut mol, &Default::default()).unwrap();
+                assert!(coordination::is_site(&mol, 3) && coordination::is_site(&mol, 4));
+                assert_eq!(&mol.atoms[1..3], ["N", "O"]);
+            }
+            _ => {}
+        }
+        mol.recompute_bonds(1.3, 3.0);
+        world.insert_resource(mol.clone());
+        let saved =
+            Snapshot::capture(&world, Workspace::capture(&egui::Context::default())).unwrap();
+        let loaded: Snapshot = ron::from_str(&ron::ser::to_string(&saved).unwrap()).unwrap();
+        let orbitals = loaded.validate().unwrap();
+        world.insert_resource(Molecule::empty());
+        loaded.apply(&mut world, orbitals);
+        let restored = world.resource::<Molecule>();
+        assert_eq!(restored.pos, mol.pos);
+        assert_eq!(restored.topology, mol.topology);
+        assert_eq!(restored.bonds, mol.bonds);
+
+        let (real, mapping) = crate::calculation_geometry::prepare(restored).unwrap();
+        let topology = real.topology.as_ref().unwrap();
+        assert!(topology.valid_for(&real.atoms));
+        assert_eq!(restored.atoms.len() - real.atoms.len(), vacancies);
+        assert_eq!(restored.bonds.len() - real.bonds.len(), vacancies);
+        assert_eq!(
+            real.bonds
+                .iter()
+                .filter(|&&(a, b, _)| a == 0 || b == 0)
+                .count(),
+            contacts
+        );
+        for (i, mapped) in mapping.into_iter().enumerate() {
+            assert_eq!(mapped.is_none(), coordination::is_site(restored, i));
+            if let Some(j) = mapped {
+                assert_eq!(real.atoms[j], mol.atoms[i]);
+                assert_eq!(real.pos[j], mol.pos[i]);
+                assert_eq!(topology.atoms[j], mol.topology.as_ref().unwrap().atoms[i]);
+            }
+        }
+    }
 }
 
 #[test]

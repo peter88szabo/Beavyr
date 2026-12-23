@@ -11,8 +11,8 @@ use ndarray::Array2;
 use crate::normalmode::linalg_shim::{Backend, LinAlg};
 
 use super::internal_coords::{
-    analyze_structure, bpg_matrix, compute_internals, diff_internals, dq_to_dx,
-    internal_coords_from_bonds, ConnectivityModel, InternalCoords,
+    analyze_structure, compute_internals, diff_internals, dq_to_dx, internal_coords_from_bonds,
+    wilson_b, ConnectivityModel, InternalCoords,
 };
 
 #[derive(Debug, Clone)]
@@ -155,8 +155,8 @@ pub fn build_redundant_internals(
         analyze_structure(x, model)?
     };
 
-    let bpg = bpg_matrix(x, &ic)?;
-    let b = array_from_vecvec(&bpg.b);
+    let wilson = wilson_b(x, &ic)?;
+    let b = array_from_vecvec(&wilson);
     let la = LinAlg::new(Backend::Auto)?;
     let g = la.matmul(&b, &la.transpose(&b));
     let gi = generalized_inverse_symmetric(&g, g_cutoff)?;
@@ -165,7 +165,7 @@ pub fn build_redundant_internals(
     Ok(RedundantInternalSystem {
         coordinates: ic,
         q,
-        b: bpg.b,
+        b: wilson,
         g,
         ginv: vecvec_from_array(&gi.matrix),
         projector: gi.projector,

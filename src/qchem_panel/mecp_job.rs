@@ -96,6 +96,7 @@ pub(super) fn run(
         child,
         evaluations: 0,
         cached: None,
+        so3lr: None,
     };
     let mut a = objective(&a_dir, multiplicity_a);
     let mut b = objective(&b_dir, config.mecp.multiplicity_b);

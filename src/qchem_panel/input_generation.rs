@@ -9,6 +9,7 @@ impl QcPanelState {
             QcProgram::Psi4 => "input.dat",
             QcProgram::Psi4Py => "run_psi4.py",
             QcProgram::PySCF => "run_pyscf.py",
+            QcProgram::So3lr => crate::qchem_interfaces::so3lr_run::SCRIPT,
             _ => "input.txt",
         }
     }
@@ -33,7 +34,7 @@ impl QcPanelState {
     pub fn has_input_file(&self) -> bool {
         !matches!(self.job, JobType::Scan | JobType::Mecp) && !crate::qchem_interfaces::job::search::local(self.program, self.job, &self.config.search) && matches!(
             self.program,
-            QcProgram::Mrcc | QcProgram::Orca | QcProgram::Psi4 | QcProgram::Psi4Py | QcProgram::PySCF
+            QcProgram::Mrcc | QcProgram::Orca | QcProgram::Psi4 | QcProgram::Psi4Py | QcProgram::PySCF | QcProgram::So3lr
         )
     }
 
@@ -49,6 +50,9 @@ impl QcPanelState {
 
         let method = self.method.unwrap_or(QcMethod::Dft);
         match self.program {
+            QcProgram::So3lr => crate::qchem_interfaces::so3lr_run::script_text(
+                self.job, self.charge, self.multiplicity, &self.config, atoms, positions_angstrom,
+            ).unwrap_or_else(|e| format!("# {e}")),
             QcProgram::Mrcc => crate::qchem_interfaces::mrcc::input(self.job, method, self.charge, self.multiplicity, &self.config, self.excited, self.wavefunction, atoms, positions_angstrom).unwrap_or_else(|e| format!("# {e}")),
             QcProgram::Orca => orca_run::panel_input_text(
                 self.job,

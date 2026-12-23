@@ -163,6 +163,12 @@ pub fn prepare(
             std::fs::write(path, text)
                 .map_err(|e| format!("Could not write the Psi4 job: {e}"))?;
         }
+        QcProgram::So3lr => {
+            let script = super::so3lr_run::script_text(
+                JobType::Gradient, charge, multiplicity, method, atoms, &angstrom,
+            )?;
+            super::so3lr_run::write_script(workdir, &script)?;
+        }
         QcProgram::PySCF => {
             let text = super::pyscf_run::script_text(
                 JobType::Gradient,
@@ -270,6 +276,7 @@ pub fn command(
             method.nproc,
         ),
         QcProgram::PySCF => super::pyscf_run::run_command(workdir),
+        QcProgram::So3lr => super::so3lr_run::command(workdir, false),
         QcProgram::SparrowPy => super::sparrow_run::run_command(workdir),
         QcProgram::Dreiding | QcProgram::StdaXtb => unreachable!("refused above"),
     })
@@ -282,6 +289,7 @@ pub(crate) fn gradient_path(program: QcProgram, workdir: &Path) -> PathBuf {
         QcProgram::Orca => super::orca_run::job_files(workdir).engrad,
         QcProgram::Psi4 | QcProgram::Psi4Py => super::psi4_run::job_files(workdir).gradient,
         QcProgram::PySCF => super::pyscf_run::job_files(workdir).gradient,
+        QcProgram::So3lr => workdir.join(super::so3lr_run::GRADIENT),
         QcProgram::SparrowPy => super::sparrow_run::job_files(workdir).gradient,
         // xTB writes a Turbomole gradient beside its input; Behemoth prints to
         // standard output and writes no file.
@@ -353,6 +361,12 @@ pub fn read(
                 energy,
                 super::hessian_file::parse_turbomole_gradient(&text, natoms)?,
             )
+        }
+        QcProgram::So3lr => {
+            let text = std::fs::read_to_string(&gradient_file)
+                .map_err(|e| format!("Cannot read the SO3LR gradient: {e}"))?;
+            (super::so3lr_run::energy(captured)?,
+                super::hessian_file::parse_turbomole_gradient(&text, natoms)?)
         }
         QcProgram::SparrowPy => {
             let energy = super::sparrow_run::parse_energy(captured)
@@ -430,7 +444,7 @@ mod tests {
                 "{program:?} needs a path"
             );
         }
-        for program in [QcProgram::PySCF, QcProgram::Psi4Py, QcProgram::SparrowPy] {
+        for program in [QcProgram::PySCF, QcProgram::Psi4Py, QcProgram::SparrowPy, QcProgram::So3lr] {
             assert!(
                 command(program, Path::new(""), Path::new("/tmp"), 0, 1, &config).is_ok(),
                 "{program:?} is reached through python3"
@@ -469,6 +483,7 @@ mod tests {
             QcProgram::Psi4,
             QcProgram::PySCF,
             QcProgram::SparrowPy,
+            QcProgram::So3lr,
         ]
         .into_iter()
         .map(|p| gradient_path(p, dir))
@@ -483,7 +498,7 @@ mod tests {
         // generates are named apart from it and from each other, so a stale
         // file from one run can never be read as another program's.
         assert!(gradient_path(QcProgram::Xtb, dir).ends_with("gradient"));
-        for program in [QcProgram::Psi4, QcProgram::PySCF, QcProgram::SparrowPy] {
+        for program in [QcProgram::Psi4, QcProgram::PySCF, QcProgram::SparrowPy, QcProgram::So3lr] {
             assert!(
                 !gradient_path(program, dir).ends_with("gradient"),
                 "{program:?} must not share xTB's fixed name"

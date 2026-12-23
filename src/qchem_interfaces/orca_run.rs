@@ -189,6 +189,7 @@ pub fn method_keyword<'a>(method: QcMethod, functional: &'a str) -> &'a str {
         | QcMethod::GfnFf
         | QcMethod::Tasi
         | QcMethod::Semiempirical => "HF",
+        QcMethod::So3lr => "SO3LR", // Never substitute HF for an incompatible selection.
     }
 }
 

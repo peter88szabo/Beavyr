@@ -98,7 +98,7 @@ pub fn classify(path: &Path, head: &str) -> FileKind {
         "xyz" => FileKind::Xyz,
         "pdb" | "ent" | "cif" | "mmcif" => FileKind::Protein,
         "hess" => FileKind::Hessian,
-        "molden" => FileKind::Molden,
+        "molden" | "mld" => FileKind::Molden,
         "engrad" => FileKind::Engrad,
         "out" | "log" => classify_output(head),
         _ => FileKind::Unrecognised,
@@ -109,7 +109,7 @@ pub fn classify(path: &Path, head: &str) -> FileKind {
 ///
 /// The ORCA loader also forwards excited states to UV/Vis and finished
 /// modes to Vibrations. A single output can provide all three views.
-fn classify_output(head: &str) -> FileKind {
+pub(crate) fn classify_output(head: &str) -> FileKind {
     if crate::qchem_interfaces::gaussian_log::is_gaussian_log(head) {
         return FileKind::Hessian;
     }
@@ -223,10 +223,11 @@ Files are recognised by their extension:
     .xyz            a structure; several frames become a trajectory
     .pdb/.cif       protein coordinates and residue annotations (also .mmcif/.ent)
     .hess           an ORCA Hessian -- frequencies are analysed on opening
-    .molden         orbitals and basis set
+    .molden, .mld   orbitals and basis set (also .molden.input)
     .engrad         an ORCA gradient, for the reaction-path projection
-    .out, .log      ORCA results (geometry, status, warnings, frequencies,
-                    UV/Vis), Gaussian frequencies or excited states
+    .out, .log      ORCA results (geometry, status, spin contamination,
+                    warnings, frequencies, UV/Vis), Gaussian frequencies
+                    or excited states
 
 Several files may be given at once and each is loaded into its own tool. Where
 more than one carries a geometry, the last one named is the structure left on

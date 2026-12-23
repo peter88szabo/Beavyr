@@ -19,6 +19,7 @@ pub fn method_summary(program: QcProgram, config: &MethodConfig) -> String {
     match program {
         QcProgram::Mrcc => format!("{}/{}",config.mrcc.method.label(),config.basis),
         QcProgram::StdaXtb => "sTDA-xTB".to_owned(),
+        QcProgram::So3lr => config.so3lr.model.label().to_string(),
         QcProgram::Xtb => config.xtb.label().to_string(),
         QcProgram::Dreiding => "DREIDING force field".to_string(),
         // For ORCA and PySCF the functional *is* the method: there is no
@@ -104,6 +105,19 @@ pub fn method_config_ui(
         .default_open(true)
         .show(ui, |ui| {
             match program {
+                QcProgram::So3lr => {
+                    ui.add_enabled_ui(!running, |ui| {
+                        let model = &mut config.so3lr.model;
+                        egui::ComboBox::from_id_salt((id_prefix, "so3lr_model"))
+                            .selected_text(model.label())
+                            .show_ui(ui, |ui| {
+                                for m in super::so3lr::Model::ALL {
+                                    ui.selectable_value(model, m, m.label()).on_hover_text(m.keyword());
+                                }
+                            });
+                        ui.small(model.description());
+                    });
+                }
                 QcProgram::Mrcc => { ui.label("Configure MRCC in the Quantum Chemistry panel."); },
                 QcProgram::StdaXtb => { ui.label("sTDA-xTB spectra only"); },
                 QcProgram::Dreiding => {

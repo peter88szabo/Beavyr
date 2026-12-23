@@ -11,6 +11,8 @@ fn directory(label: &str) -> PathBuf {
             .as_nanos()
     ));
     std::fs::create_dir_all(&path).unwrap();
+    // Interactive Ubuntu shells otherwise print a first-login sudo tip to stdout.
+    std::fs::write(path.join(".hushlogin"), "").unwrap();
     path
 }
 
@@ -152,6 +154,7 @@ fn a_venv_in_an_arbitrary_path_is_used_for_both_probe_and_execution() {
     assert_eq!(Path::new(&found), prefix);
     let output = settings
         .command(["-c", "import sys; print(sys.executable)"])
+        .env("HOME", &root)
         .output()
         .unwrap();
     assert!(output.status.success());

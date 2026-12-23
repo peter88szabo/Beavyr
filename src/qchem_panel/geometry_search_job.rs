@@ -95,7 +95,7 @@ pub(super) fn run(
     };
     let x = coordinates.iter().map(|x| x / BOHR_TO_ANGSTROM).collect();
     crate::qchem_panel::calculation_record::append(dir, "Starting Beavyr geometry optimization…");
-    let outcome = if program == QcProgram::Dreiding {
+    let mut outcome = if program == QcProgram::Dreiding {
         use crate::forcefield::dreiding::{
             objective::{cancellation::CancellableObjective, DreidingObjective},
             DreidingTopology,
@@ -119,11 +119,15 @@ pub(super) fn run(
             child,
             evaluations: 0,
             cached: None,
+            so3lr: None,
         };
         compute(&mut objective, x, model, &atoms, &config.search, job, dir)?
     };
     check(cancel)?;
     let final_coords: Vec<_> = outcome.x.iter().map(|v| v * BOHR_TO_ANGSTROM).collect();
+    if program == QcProgram::So3lr {
+        outcome.message = format!("Beavyr search with {}\n{}", config.so3lr.model.keyword(), outcome.message);
+    }
     let mut output = output(program, job, dir, &atoms, outcome)?;
     if job == JobType::OptimizeThenFrequencies && output.converged == Some(true) {
         let mut frequencies = run_cancellable(

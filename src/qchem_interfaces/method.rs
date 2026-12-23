@@ -448,6 +448,8 @@ pub fn basis_label(cli: &str) -> &str {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct MethodConfig {
     #[serde(default)]
+    pub so3lr: super::so3lr::Options,
+    #[serde(default)]
     pub optimization: tolerances::Settings,
     #[serde(default)]
     pub scan: super::job::scan::Options,
@@ -492,6 +494,7 @@ pub struct MethodConfig {
 impl Default for MethodConfig {
     fn default() -> Self {
         MethodConfig {
+            so3lr: Default::default(),
             optimization: Default::default(),
             scan: Default::default(),
             mecp: Default::default(),
@@ -526,6 +529,7 @@ impl Default for MethodConfig {
 /// leave the panel showing something the new program cannot run.
 pub fn defaults_for(program: QcProgram) -> (String, String) {
     match program {
+        QcProgram::So3lr => (String::new(), String::new()),
         QcProgram::Mrcc => ("PBE".into(), "cc-pVDZ".into()),
         QcProgram::Orca => (
             super::orca_method::DEFAULT_FUNCTIONAL.to_string(),
@@ -602,7 +606,7 @@ pub fn visible_fields(program: QcProgram, config: &MethodConfig) -> VisibleField
         // xTB takes a parametrisation and a thread count. It has no memory
         // option at all, so the field is hidden rather than shown and
         // silently ignored.
-        QcProgram::Xtb => VisibleFields { nproc: true, ..hidden },
+        QcProgram::Xtb | QcProgram::So3lr => VisibleFields { nproc: true, ..hidden },
         // DREIDING has no level of theory to choose. Its parameters come from the atom types,
         // which are perceived rather than selected, and it is single-threaded because a force
         // field evaluation is already far below the cost of spawning threads for it.
@@ -725,6 +729,13 @@ pub fn validate(
     atoms: &[String],
 ) -> Vec<MethodIssue> {
     let mut issues = Vec::new();
+
+    if program == QcProgram::So3lr {
+        if let Err(message) = config.so3lr.model.validate(atoms) {
+            issues.push(MethodIssue::block(message));
+        }
+        return issues;
+    }
 
     // ORCA and PySCF both implement effective core potentials and both pull
     // one in automatically with a def2 basis beyond krypton, so the heavy-element

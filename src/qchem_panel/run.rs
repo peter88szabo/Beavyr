@@ -32,6 +32,8 @@ pub(crate) mod geometry_search_job;
 
 #[path = "calculation_objective.rs"]
 mod calculation_objective;
+#[path = "so3lr_job.rs"]
+mod so3lr_job;
 #[path = "mecp_job.rs"]
 pub(crate) mod mecp_job;
 
@@ -116,6 +118,8 @@ pub struct QcRunTask {
     run_dir: Option<PathBuf>,
     started_at: Option<Instant>,
     wavefunction_requested: bool,
+    /// Thermochemistry must use the spin state submitted with the job.
+    multiplicity_used: i32,
     /// The last finished run, for the summary window.
     pub last: Option<QcRunOutput>,
     pub last_message: Option<String>,
@@ -190,6 +194,7 @@ impl QcRunTask {
         let task_dir = run_dir.clone();
 
         self.wavefunction_requested=wavefunction;
+        self.multiplicity_used = multiplicity;
         let task = AsyncComputeTaskPool::get().spawn(async move {
             let started = Instant::now();
             let request = super::calculation_record::Request {
@@ -270,6 +275,18 @@ pub(crate) fn run_cancellable(
     cancel: &AtomicBool,
     child_slot: &Mutex<Option<Child>>,
 ) -> Result<QcRunOutput, String> {
+    if program == QcProgram::So3lr {
+        if method != Some(QcMethod::So3lr) {
+            return Err("Select an SO3LR model first.".into());
+        }
+        if let Some(reason) = crate::qchem_interfaces::job::unsupported_reason(program, job) {
+            return Err(reason.into());
+        }
+        if wavefunction {
+            return Err("SO3LR does not produce molecular orbitals.".into());
+        }
+        config.so3lr.model.validate(atoms)?;
+    }
     let mut output = run_cancellable_native(program, method, job, binary, workdir, atoms,
         positions_angstrom, charge, multiplicity, config, excited, wavefunction,
         hand_written, cancel, child_slot)?;
@@ -381,6 +398,12 @@ fn run_cancellable_native(
 
     match program {
         QcProgram::Orca => {}
+        QcProgram::So3lr => {
+            return so3lr_job::run(
+                job, workdir, atoms, positions_angstrom, charge, multiplicity, config,
+                hand_written, cancel, child_slot,
+            );
+        }
         QcProgram::Psi4 | QcProgram::Psi4Py => {
             return run_psi4(
                 program, method, job, binary, workdir, atoms, positions_angstrom, charge,
@@ -1658,22 +1681,11 @@ pub fn poll_qc_run(
             opt_task.last_log = Some(output.log.clone());
             opt_task.last_duration = task.last_duration;
             opt_task.last_program = Some(output.program);
-            opt_task.last_is_error = false;
+            opt_task.last_is_error = task.last_is_error;
             opt_task.last_energy_history = output
                 .trajectory_text
                 .as_deref()
-                .map(|text| {
-                    crate::qchem_interfaces::behemoth::parse_trajectory_energies(text)
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, energy)| {
-                            crate::qchem_interfaces::xtb_optimize::EnergyHistoryPoint {
-                                iteration: index as u32 + 1,
-                                energy_hartree: energy,
-                            }
-                        })
-                        .collect()
-                })
+                .map(crate::qchem_interfaces::xtb_optimize::history_from_beavyr_trajectory)
                 .unwrap_or_default();
             // An optimisation that has just finished opens its energy plot:
             // the curve is the first thing worth looking at, and it should
@@ -1693,12 +1705,19 @@ pub fn poll_qc_run(
             if let Some(text) = &output.trajectory_text {
                 if let Ok(frames) = crate::trajectory::parse_multi_xyz(text) {
                     if !frames.is_empty() {
-                        let matching=wavefunction_data.and_then(|data|frames.iter().rposition(|f|wavefunction_output::matches(data,&f.atoms,&f.pos)));
+                        // A Hessian describes the final geometry, so keep that
+                        // frame visible while the user inspects its modes.
+                        let matching = if output.hessian_path.is_some() {
+                            Some(frames.len() - 1)
+                        } else {
+                            wavefunction_data.and_then(|data| frames.iter().rposition(|f| {
+                                wavefunction_output::matches(data, &f.atoms, &f.pos)
+                            }))
+                        };
+                        freq_panel.selected_mode = None;
+                        traj.clear_for_structure();
                         traj.frames = frames;
                         traj.current_frame = matching.unwrap_or(0);
-                        traj.accum = 0.0;
-                        traj.last_applied = None;
-                        traj.overlay_dirty = true;
                         let mut camera = cam.iter_mut().next();
                         crate::trajectory::apply_current_frame(
                             &mut traj,
@@ -1721,50 +1740,29 @@ pub fn poll_qc_run(
             // Beavyr's own projection and eigensolver -- so the modes animate
             // and the thermochemistry follows that panel's own controls.
             if let Some(path) = &output.hessian_path {
-                // ORCA's `.hess` carries its own geometry. Everything else is a
-                // bare `$hessian` matrix, loaded against the structure it was
-                // computed at: the last frame of an optimisation, or the
-                // structure that was sent.
-                let bare = fs::read_to_string(path)
-                    .map(|text| !crate::qchem_interfaces::hessian_io::is_self_contained(&text))
-                    .unwrap_or(false);
-                let loaded = if bare {
-                    let (atoms, coords) = match output
-                        .trajectory_text
-                        .as_deref()
-                        .and_then(last_frame_xyz)
-                    {
-                        Some(frame) => {
-                            let (_n, symbols, coords) =
-                                crate::molecule::parse_xyz_angstrom(&frame);
-                            (symbols, coords.into_iter().flatten().collect::<Vec<f64>>())
-                        }
-                        None => {
-                            let (symbols, positions) =
-                                crate::molecule::without_dummies(&mol.atoms, &mol.pos);
-                            let coords = positions
-                                .iter()
-                                .flat_map(|p| [p.x as f64, p.y as f64, p.z as f64])
-                                .collect::<Vec<f64>>();
-                            (symbols, coords)
-                        }
-                    };
-                    crate::qchem_interfaces::xtb_freq::load_bare_hessian_from_path(
-                        path,
-                        &atoms,
-                        &coords,
-                        &mut freq_panel,
-                        &mut freq_task,
-                    )
-                } else {
-                    crate::qchem_interfaces::xtb_freq::load_hessian_from_path(
-                        path,
-                        &mut freq_panel,
-                        &mut freq_task,
-                    )
-                };
-                if loaded {
+                // The optimizer has already displayed its last frame. Only a
+                // different Hessian geometry should replace it as a new structure.
+                let (atoms, positions) = crate::molecule::without_dummies(&mol.atoms, &mol.pos);
+                let coords: Vec<_> = positions.iter()
+                    .flat_map(|p| p.to_array().map(f64::from))
+                    .collect();
+                if crate::qchem_interfaces::xtb_freq::load_calculation_hessian(
+                    path,
+                    &atoms,
+                    &coords,
+                    task.multiplicity_used,
+                    &mut freq_panel,
+                    &mut freq_task,
+                ) {
+                    if freq_task.result.as_ref().is_some_and(|result| {
+                        result.matches_geometry(&mol.atoms, &mol.pos)
+                    }) {
+                        freq_task.pending_geometry = None;
+                    }
                     layout.open[crate::ui_layout::Tab::Vibrations.index()] = true;
+                } else {
+                    task.last_is_error = true;
+                    task.last_message = freq_task.last_message.clone();
                 }
             }
 

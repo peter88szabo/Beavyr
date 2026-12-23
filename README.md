@@ -84,6 +84,127 @@ charge and multiplicity for your calculation. Empty sites are omitted from
 calculation inputs. Save a `.beavyr` project to keep the vacancies, attachment
 points and explicit bonds for later editing.
 
+#### Octahedral chelates
+
+In **Molecule Editor → Coordination**, choose a centre and open the geometry
+menu. Under **Octahedral chelates**, use **Bidentate**, **Tridentate** or
+**Tetradentate** for copies of one ligand. **Mixed chelates** combines
+different bidentates. On an existing octahedron use **Add chelate…**.
+
+**Bis bidentates** start with an octahedron. Choose a ligand such as
+oxalate, select **Bis**, then **Place template**. Choose **Pick 4 X sites**
+and click sites in the 3D view or use the numbered X buttons.
+
+1. Pick two adjacent X sites for the first ligand.
+2. Pick two more adjacent X sites for the second ligand. The panel shows
+   whether the two remaining sites are cis or trans on a six-site template.
+   For cis, it also shows the Δ or Λ winding of the two chelate rings.
+3. Review the donor assignments. **Flip 1** and **Flip 2** exchange the
+   ends of an asymmetric ligand without changing the sites.
+4. Choose **Place both**. One **Undo** restores both pairs.
+
+Clicking a selected site removes it and later picks. **Clear picks** starts
+over and **Cancel** leaves the octahedron available for ordinary filling.
+
+**Tris bidentates** use all six sites automatically. Choose **Δ Right-handed**
+or **Λ Left-handed** for helicity. With asymmetric ligands, choose the
+donor arrangement independently or click any numbered donor pair to
+reverse it. Use **Place template** to build the complex.
+
+**Mixed chelates** creates an octahedron on the chosen isolated centre
+as soon as you select the menu item. You can also start on an existing
+octahedron with six open X sites.
+
+- Choose each ligand from the bidentate list or keep **Dummy (X, X)** to
+  leave two sites editable. For example, choose glycinate, picolinate
+  and a dummy pair to leave two positions for monodentate ligands.
+- Use **Pick pair 1** and **Pick pair 2** in either order. Choosing a pair
+  again resets just that pair. The third pair uses the remaining two sites.
+  If they are opposite, change one pair or leave the third pair as dummies.
+- Use **Flip** for each asymmetric chelate, including the third. **Place
+  mixed** adds all the chosen ligands in one undoable step.
+  The first two ligand pairs determine the displayed Δ or Λ helicity.
+  To change the winding, change the pairing. Reversing the donor order
+  within a pair leaves the winding unchanged.
+
+**Donor arrangements** use one reference end per ligand. **Fac** puts the
+three first donors on one face. **Mer 1**, **Mer 2** and **Mer 3** start
+from that arrangement and reverse the indicated ligand. Glycinate and
+picolinate use N first. The two N,N ligands with different rings use
+pyridine N (Py-N) first and pyrazole N (Pz-N) or imidazole N (Im-N) second.
+For mixed ligands these presets describe template donor order. Equivalent
+ends can give the same isomer. The numbered presets are choices of which
+ligand to flip, and can be symmetry-equivalent for three identical ligands.
+
+| Other templates | Manual placement with **Pick sites…** | Examples |
+|---|---|---|
+| Bidentate, Single | Pick two adjacent sites in donor order. | Bipyridine, acetylacetonate, phenanthroline, ethylenediamine |
+| Tridentate, Single or Bis | Include an opposite pair for mer, or one triangular face for fac. | Terpyridine, diethylenetriamine, triazacyclononane |
+| Tetradentate | Pick two opposite pairs in one plane. | Porphyrin, phthalocyanine, salen, cyclam |
+
+These templates also support automatic placement with **Place template**.
+For manual placement, **Place chelate** commits one ligand at a time.
+Repeat for a second tridentate ligand.
+
+The X sites define directions. **Site distance** sets the initial shell
+radius and the distance of any unfilled sites. Rigid chelates keep the
+metal–donor distances and bite angles of their templates. Inspect the
+structure for close contacts and set the total charge and spin before
+optimising. The bis and mixed pickers warn if two selected ligands approach
+within 1.5 Å in every available ring conformation for that donor order.
+This simple check never changes or blocks the chosen arrangement.
+Change the metal with **Atom… → Change element…** or select
+another element and use **Replace**. Both preserve its explicit bonds.
+
+#### Sandwich complexes
+
+In **Molecule Editor → Coordination**, open the geometry menu and select
+**Sandwich**. Choose a centre on an empty canvas or select an isolated atom.
+**Upper ring** and **Bottom ring** offer the same choices.
+
+* For ferrocene, keep Fe and Cp on both sides, then click **Place template**.
+* For a half-sandwich, select a ring on one side and **Dummy (X)** through
+  **Dummy (X4)** on the other. The X sites form one to four symmetric legs.
+  For example, choose **Dummy (X3)**, place the template, then use **CO**
+  and **Fill all** to put a carbonyl on each leg. Use **Fill site** for
+  mixed legs. The vacant X sites stay out of calculation inputs.
+* The rings include Cp, Cp*, benzene, indenyl, fluorenyl, mesitylene,
+  p-cymene, hexamethylbenzene, cycloheptatrienyl, cyclooctatetraenyl and
+  the acenes from naphthalene through hexacene. For acenes, **Bind ring**
+  selects which six-membered ring faces the metal, numbered from one end.
+
+Each distance is measured from the metal to the coordinated ring centre or
+to each X site. **Twist** rotates the bottom group about the common axis.
+**Swap** exchanges the two sides. Ring contacts are explicit metal–carbon
+bonds. The templates provide starting geometries and leave charge and spin
+to the user.
+
+#### Crown ethers
+
+In **Molecule Editor → Coordination**, open the geometry menu and select
+**Crown ether**. Set **Units per ring** from 3 to 12. Each unit contributes
+one oxygen and two methylene groups (–CH₂–CH₂–O–). Six units give
+18-crown-6, with 18 atoms in the closed ring. The shortcut buttons also
+offer 12-crown-4, 15-crown-5 and 24-crown-8.
+
+Choose **Free ring** for an empty cavity, an alkali element for a new guest,
+or **Selected atom** to surround an existing isolated atom. **Copies** places
+up to 12 separate rings in one edit, with one guest per ring if requested.
+Reusing a selected atom places one ring. Click **Place template**. Undo
+removes the entire batch. Each ring has explicit bonds and hydrogens.
+Guests have no imposed covalent bonds or charge. Review the fit and set the
+total charge and multiplicity before optimising.
+
+For a potassium complex, choose **18-crown-6**, **K** and **1** copy.
+The resulting structure has 43 atoms. In **Quantum Chemistry**, set charge
+**+1** and multiplicity **1** for K⁺ in a neutral host. Select
+[SO3LR / Tauri](#so3lr-and-tauri) and **Tauri M · 2606**, then **Optimize**.
+Choose **SO3LR FIRE** or **Beavyr → Primitive internal → BFGS**. To compare
+the results, start both runs from the same unrelaxed geometry. Check the
+charge and multiplicity again after loading an XYZ file.
+
+#### Peptide Builder
+
 **Peptide Builder…** opens a separate floating window with 22 amino-acid tiles,
 sequence input, N- or C-terminal growth, protonation choices and a rotatable
 preview. Build a separate peptide or extend a selected free amino/carboxyl group.
@@ -93,7 +214,7 @@ fitting, ACE/NME caps, positioned disulfide links and PDB export. Residue chemis
 survives project save/load and Undo/Redo; **Add missing H** restores named peptide
 hydrogens and now supports neutral amine/amide nitrogen in ordinary structures.
 Peptides hide hydrogen bonds, and chains longer than 20 residues default to a
-backbone trace. **Structure → Open structure…** and command-line file opening
+backbone trace. **Structure → Open File** and command-line file opening
 accept PDB/mmCIF proteins, retaining residue identifiers and recorded covalent
 links. The Peptide Builder's **Edit residues** tab also offers φ/ψ/ω edits,
 range presets, a clickable Ramachandran plot, and clash-ranked Dunbrack rotamers
@@ -305,7 +426,7 @@ Cancellation preserves files already written and does not apply a result to the
 viewer. Only one scan coordinate is swept at a time.
 
 Choose **More… → Transition-state optimization** for a saddle search.
-ORCA offers its native OptTS driver or **Beavyr**; PySCF and xTB use Beavyr's
+ORCA offers its native OptTS driver or **Beavyr**. PySCF, SO3LR and xTB use Beavyr's
 existing Behemoth-derived optimizer. Psi4 retains its native driver and also
 offers Beavyr. Behemoth invokes its own internal TS optimizer; its current
 CLI supports GFN1-xTB for this job.
@@ -322,14 +443,18 @@ calculated Hessian with exactly one negative mode. Disabling the final
 Hessian leaves the stationary structure unverified.
 
 For **Optimize** and **Opt+Freq**, choose **Beavyr** to use the existing minimum
-optimizers with PySCF, ORCA, Psi4 or xTB. The PySCF route needs PySCF energy
+optimizers with PySCF, SO3LR, ORCA, Psi4 or xTB. The PySCF route needs PySCF energy
 and gradient support, but does not require geomeTRIC. Cartesian BFGS,
 steepest descent and both two-point gradient methods are available; internal
 coordinates offer BFGS and steepest descent. The default is primitive
-internal BFGS. Native optimizers remain selectable; Behemoth keeps its own.
-Failed optimization skips follow-up frequencies and is reported explicitly.
-Search trajectories, energies and summaries are saveable; requested orbital
-export runs at the final converged geometry.
+internal BFGS. Native optimizers remain selectable. Behemoth keeps its own.
+The Beavyr minimum search records the starting geometry and accepted steps.
+If reducing the step fails to find a safe downhill move, it keeps the last
+accepted geometry and reports nonconvergence. For a nearly linear or
+disconnected structure, try **Cartesian** coordinates. If optimization
+fails, Beavyr skips follow-up frequencies. Save the search trajectory,
+energies and summary from the results panel. Requested orbital export
+runs at the final converged geometry on programs that support it.
 
 Choose **More… → MECP / Spin crossing** for a minimum-energy crossing search
 between two spin multiplicities. Set **State A multiplicity**, **State B
@@ -357,7 +482,7 @@ two state energies. A converged crossing is not a substitute for checking
 curvature along the crossing seam; an adapted MECP frequency calculation is
 not included in this job.
 
-For PySCF, Psi4 (Python), and Sparrow (Python), open **Configure** and enter an
+For PySCF, SO3LR / Tauri, Psi4 (Python), and Sparrow (Python), open **Configure** and enter an
 **Environment activation** command, then click **Save & Check**. Settings are
 remembered separately for each backend and apply without restarting Beavyr.
 On Linux/macOS, examples are `source /any/path/to/venv/bin/activate`,
@@ -373,16 +498,12 @@ uses `& 'C:\path\to\venv\Scripts\Activate.ps1'`, or select `python.exe`
 directly. Activation runs in the calculation's child process and does not
 change Beavyr's own environment. Failed activation prevents the calculation.
 
-Choose **Energy**, **Optimize**, **Frequencies**, or **Optimize + frequencies**;
+Choose **Energy**, **Optimize**, **Freq/Hessian**, or **Opt+Freq**.
 **More…** offers the other supported calculations. Search the program's method,
-functional and basis lists by name or keyword. Charge, multiplicity, CPU cores
-and memory stay visible above the scrolling settings. Additional options
-expand when needed; manual input opens in a separate editor. The action and status stay at the
-bottom while the settings scroll, and resources are limited to four cores.
-
-The **Classic** option restores the previous calculator form. Both layouts use
-the same code selection, settings, custom input and running calculation. For
-Classic from startup, launch with `BEAVYR_CLASSIC_QC=1`.
+functional and basis lists by name or keyword. Charge, multiplicity and the
+available resource controls stay visible above the scrolling settings. Manual
+input opens in a separate editor. The action and status stay at the bottom
+while the settings scroll. Beavyr offers up to four CPU cores.
 
 **Edit input…** opens a large, resizable editor with **Save input…**, **Run input**,
 **Sync from settings**, and **Close editor**. Closing keeps the draft active.
@@ -391,24 +512,78 @@ Sync replaces it with input generated from the current controls and molecule;
 
 ![Modern Quantum Chemistry calculator with a prominent code selector and fixed calculation action](Images/QuantumChemistryModern.png)
 
-The main application title includes the version declared in `Cargo.toml`,
-for example **Beavyr 0.2.1**.
-
+The main application title includes the version declared in `Cargo.toml`.
 The toolbars use consistent vector icons with hover labels and blue highlights
 for open tools. They stay sharp at different display scales and do not depend
 on emoji fonts.
 
+#### SO3LR and Tauri
+
+Select **SO3LR / Tauri** in **Quantum Chemistry**. **Method** offers the
+original SO3LR potential and the small, medium and large Tauri models from
+both the 2602 and 2606 releases. The default is **Tauri M · 2606**. Each
+Tauri choice uses a dated model identifier so a later upgrade cannot silently
+move a calculation to another set of weights.
+
+* **Energy**, **More… → Gradient** and **Freq/Hessian** use the
+  [SO3LR ASE calculator](https://so3lr.github.io/usage/ase/) for isolated
+  molecules in double precision. Forces are converted to gradients in
+  Hartree/bohr and Hessians to Hartree/bohr². Frequencies use Beavyr’s
+  normal-mode analysis. These potentials provide no molecular orbitals or
+  IR intensities.
+* For **Optimize** and **Opt+Freq**, choose **SO3LR FIRE** to run the
+  [native optimizer](https://so3lr.github.io/usage/cli/) with its own step
+  limit and maximum absolute force component in eV/Å. Choose **Beavyr** for
+  the Cartesian, primitive internal and Pulay optimizers and their convergence
+  controls. Both routes keep a trajectory and skip frequencies if the
+  optimization fails to converge. After **Opt+Freq**, the player pauses at
+  the final geometry. Animate a mode in **Frequency Analysis**, then use
+  **Stop** or close that panel to return to the optimization path.
+* **More… → Scan** and **Transition-state optimization** use Beavyr’s
+  drivers. Beavyr keeps one Python calculator running across trial steps
+  so JAX can reuse compiled functions. The separate TS generator can use the
+  same models for RDA and Poor Man’s NEB paths.
+
+[Model coverage](https://so3lr.github.io/models/) runs from H through At for
+Tauri. The original model supports H, C, N, O, F, P, S and Cl. Compare original
+SO3LR energies only for systems with the same composition. The
+[upstream licence](https://github.com/general-molecular-simulations/so3lr/blob/v0.2.1/NOTICES.md)
+limits Tauri weights to non-commercial use under CC BY-NC 4.0. Beavyr
+does not redistribute the weights.
+
+The tested Python package is SO3LR 0.2.1. To reproduce the CPU environment
+on Linux with Git and uv, run the following in a fresh directory.
+
+```bash
+git clone --depth 1 --branch v0.2.1 https://github.com/general-molecular-simulations/so3lr.git
+cd so3lr
+UV_PROJECT_ENVIRONMENT="$HOME/.venvs/beavyr-so3lr" uv sync --locked --no-dev --no-editable --python 3.12
+```
+
+In **Configure**, browse to `~/.venvs/beavyr-so3lr/bin/python`, leave
+activation empty and click **Save & Check**. The first calculation may take
+longer while JAX compiles the model. The saved interpreter applies only to
+SO3LR / Tauri.
+
+To check an installation from the Beavyr source directory, run the opt-in
+tests with the configured interpreter. They exercise every model, both
+optimizer routes, derivatives, scans, transition states and the 43-atom
+potassium complex generated by the crown ether builder.
+
+```bash
+JAX_PLATFORMS=cpu taskset -c 0-3 cargo test --release --no-default-features --locked so3lr -- --ignored --test-threads=1
+```
+
 ### Geometry Optimization
 
-Relax the displayed structure with xTB or the built-in DREIDING
-force field. Optimization runs in the background so the viewer stays responsive.
+Relax the displayed structure with the selected program or the built-in
+DREIDING force field. Optimization runs in the background so the viewer stays responsive.
 
 1. Load or draw a molecule, open **Quantum Chemistry** from the atom-shaped
    launcher, and choose **Optimize**.
-2. Choose the code and method. For an external program, use **Configure…** and
-   **Browse…** to select its executable. Check the structure's **Charge** and
-   **Multiplicity** before starting, and set **CPU cores** and **Memory (MB)**
-   directly in the setup header.
+2. Choose the code, method and optimizer. Use **Configure…** to select the
+   executable or Python environment if required. Check **Charge** and
+   **Multiplicity**, then set the CPU and memory options offered by that program.
 3. Click **Start optimization**. After completion, open **Trajectory** to inspect the
    optimization steps, or **Show Energy Plot** to see the energy history when
    available. Use **Save to history** in Molecule Editor to retain the result.
@@ -502,14 +677,41 @@ modifies the molecule in the main editor.
 
 ### ORCA output
 
-Open an ORCA `.out` or `.log` from **Structure (XYZ) → Open structure…**,
+Open an ORCA `.out` or `.log` from **Structure (XYZ) → Open File**,
 **Vibrations → Load Hessian or output…** or the command line. Reading the
 output needs no ORCA installation. The viewer shows the last complete
 Cartesian geometry in Å. **ORCA output** reports termination and geometry
 convergence separately, the last single-point energy, charge, multiplicity,
 warnings and errors when available. Jobs that fail before printing a geometry
-leave the current molecule in place. Use **Search output** to filter the
-numbered lines or **Reload** to read an updated file.
+leave the current molecule in place. **Reload** reads an updated file.
+
+**Spin contamination** shows the final geometry's reference ⟨S²⟩, the ideal
+S(S+1) and the signed difference Δ. Click the reference to see its source
+line. For CCSD(T), MP2 and other post-Hartree–Fock calculations, **UHF
+reference** identifies the determinant used for the calculation. Beavyr
+leaves the value unavailable when ORCA prints no result for that geometry.
+The warning threshold is |Δ| ≥ 10% of the ideal, or |Δ| ≥ 0.10 for a
+singlet. Treat it as a screening guide, particularly for UKS and
+broken-symmetry calculations.
+
+After an **optimisation**, the report flags any imaginary frequency for a
+minimum or more than one for a transition state. A TS with zero imaginary
+frequencies remains unconfirmed. Inspect the displacement of the imaginary
+mode to check the reaction coordinate. If the final structure lacks a
+complete frequency table, the report marks the check as unavailable.
+Run a frequency calculation at that geometry to check it.
+
+Select **Search output…** or press **Ctrl+F** to open the full numbered file
+in a separate, resizable window. Scroll in either direction. Type a term to
+jump to the first matching line. **Enter** and **Shift+Enter** move between
+matches. Select **Matching lines only** to filter the file, or **Clear** to
+see all lines again. Click a warning or error in the report to jump directly
+to its source. Closing the report leaves the text window available.
+
+**Open File** also accepts structures and XYZ trajectories, Hessians, ORCA
+gradients, Molden orbitals, Gaussian frequency logs and supported excited-state
+outputs. Other text outputs (`.out`, `.log`, `.output` and `.txt`) open for
+reading and searching while the current molecule stays in place.
 
 Expand **Printed frequencies** to check ORCA mode numbers, imaginary modes
 and IR intensities. **Open vibrations…** transfers matching modes to the

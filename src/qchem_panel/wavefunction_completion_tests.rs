@@ -136,6 +136,62 @@ fn optimization_wavefunction_keeps_the_final_matching_geometry() {
     }
 }
 #[test]
+fn opt_freq_keeps_the_optimization_path_at_its_equilibrium_frame() {
+    use crate::qchem_interfaces::{hessian_io, xtb_freq::XtbFrequencyTask};
+    use crate::ui_layout::{Tab, UiLayout};
+
+    let dir = Directory::new();
+    let final_mol = geometry();
+    let mut initial = final_mol.clone();
+    initial.pos[1].x += 0.2;
+    let frame = |m: &Molecule| crate::trajectory::TrajectoryFrame {
+        atoms: m.atoms.clone(),
+        pos: m.pos.clone(),
+        metadata: Default::default(),
+    };
+    let frames = [frame(&initial), frame(&final_mol)];
+    let n = 3 * final_mol.atoms.len();
+    let hessian = hessian_io::HessianData {
+        atoms: final_mol.atoms.clone(),
+        masses_amu: final_mol
+            .atoms
+            .iter()
+            .map(|symbol| crate::molecule::atomic_mass_amu(symbol).unwrap())
+            .collect(),
+        coords_bohr: final_mol
+            .pos
+            .iter()
+            .flat_map(|p| p.to_array().map(|x| f64::from(x) / hessian_io::BOHR))
+            .collect(),
+        hessian: ndarray::Array2::eye(n),
+        frequency_scale_factor: None,
+        ir_intensities: Vec::new(),
+    };
+    let path = dir.0.join("final.hess");
+    hessian_io::save(&path, &hessian).unwrap();
+    for program in [QcProgram::So3lr, QcProgram::PySCF] {
+        let mut out = output(&dir.0, JobType::OptimizeThenFrequencies);
+        out.program = program;
+        out.molden_path = None;
+        out.hessian_path = Some(path.clone());
+        out.trajectory_text = Some(crate::trajectory_data::xyz(&frames, [0, 1]));
+        let app = complete(out, initial.clone(), false, false);
+        let world = app.world();
+        let freq = world.resource::<XtbFrequencyTask>();
+        assert!(freq.result.is_some(), "{:?}", freq.last_message);
+        // The UI consumes pending_geometry by clearing the player for a new file.
+        assert!(freq.pending_geometry.is_none());
+        let traj = world.resource::<TrajectoryState>();
+        assert_eq!(traj.frames.len(), 2);
+        assert_eq!(traj.current_frame, 1);
+        assert!(!traj.playing);
+        assert_eq!(world.resource::<Molecule>().pos, traj.frames[1].pos);
+        assert!(world.resource::<UiLayout>().open[Tab::Trajectory.index()]);
+        assert!(world.resource::<UiLayout>().open[Tab::Vibrations.index()]);
+    }
+}
+
+#[test]
 fn missing_or_invalid_wavefunctions_are_reported_and_changed_structure_is_preserved() {
     let dir = Directory::new();
     let mut out = output(&dir.0, JobType::SinglePoint);

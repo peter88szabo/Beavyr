@@ -230,6 +230,8 @@ pub enum QcMethod {
     /// configuration's method field rather than here: there are eight of them
     /// and they differ only by parameter set.
     Semiempirical,
+    /// The exact checkpoint and FIRE controls live in MethodConfig::so3lr.
+    So3lr,
     // Wavefunction and density-functional.
     Hf,
     Dft,
@@ -261,6 +263,7 @@ impl QcMethod {
             QcMethod::GfnFf => "GFN-FF",
             QcMethod::Tasi => "TASI",
             QcMethod::Semiempirical => "Semi-empirical",
+            QcMethod::So3lr => "SO3LR",
             QcMethod::Hf => "HF",
             QcMethod::Dft => "DFT",
             QcMethod::Mp2 => "MP2",
@@ -307,6 +310,7 @@ impl QcMethod {
                 | QcMethod::GfnFf
                 | QcMethod::Tasi
                 | QcMethod::Semiempirical
+                | QcMethod::So3lr
         )
     }
 
@@ -376,8 +380,9 @@ pub fn methods_for(program: QcProgram) -> &'static [QcMethod] {
             QcMethod::Nevpt2,
         ],
         QcProgram::PySCF => &[QcMethod::Hf, QcMethod::Dft, QcMethod::Mp2, QcMethod::CcsdT, QcMethod::Casscf, QcMethod::Nevpt2],
-        // Both Psi4 routes are the same engine, so the same list.
+        QcProgram::So3lr => &[QcMethod::So3lr],
         QcProgram::SparrowPy => &[QcMethod::Semiempirical],
+        // Both Psi4 routes are the same engine, so the same list.
         QcProgram::Psi4 | QcProgram::Psi4Py => &[
             QcMethod::Hf,
             QcMethod::Dft,

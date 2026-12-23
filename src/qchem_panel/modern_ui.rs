@@ -242,6 +242,7 @@ fn header(
         ui.add_enabled_ui(!running, |ui| {
             egui::ComboBox::from_id_salt("modern_qc_program")
                 .width((ui.available_width() - 116.0).max(180.0))
+                .height(360.0)
                 .selected_text(panel.program.label())
                 .show_ui(ui, |ui| {
                     for program in QcProgram::ALL {
@@ -559,6 +560,21 @@ fn theory_card(
             spectrum_controls::settings(ui, panel, running);
             return;
         }
+        if panel.program == QcProgram::So3lr {
+            use crate::qchem_interfaces::so3lr::Model;
+            let model = &mut panel.config.so3lr.model;
+            let mut selected = model.keyword().to_owned();
+            let choices: Vec<_> = Model::ALL.iter().map(|m| Choice {
+                label: m.label(), keyword: m.keyword(), group: "",
+            }).collect();
+            picker(ui, "Method", "modern_qc_so3lr", &mut selected, &choices,
+                   &mut state.method_search, false, !running);
+            if let Some(choice) = Model::ALL.into_iter().find(|m| m.keyword() == selected) {
+                *model = choice;
+            }
+            ui.small(model.description());
+            return;
+        }
         let methods = job::methods_for(panel.program);
         if methods.is_empty() {
             ui.small("DREIDING force field · parameters follow the atom types");
@@ -779,7 +795,7 @@ fn resources_row(ui: &mut egui::Ui, panel: &mut QcPanelState, running: bool) {
 }
 
 fn optional_settings(ui: &mut egui::Ui, panel: &mut QcPanelState, atoms: &[String], running: bool) {
-    let orbitals = !spectrum_controls::active(panel)
+    let orbitals = panel.program != QcProgram::So3lr && !spectrum_controls::active(panel)
         && !matches!(panel.job, JobType::Scan | JobType::Mecp);
     let correlated = job::correlated::correlated_electrons_choice(panel.program, panel.method);
     ui.horizontal(|ui| {
@@ -869,6 +885,19 @@ fn blocking_reason(panel: &QcPanelState, mol: &Molecule, code: &CodeStatus) -> O
     }
     if let Some(reason) = job::correlated::unsupported_job(panel.program, panel.method, panel.job) {
         return Some(reason.into());
+    }
+    if panel.program == QcProgram::So3lr {
+        let settings = &panel.config.so3lr;
+        if let Err(error) = settings.model.validate(&mol.atoms) {
+            return Some(error);
+        }
+        if matches!(panel.job, JobType::Optimize | JobType::OptimizeThenFrequencies)
+            && panel.config.search.driver == job::search::Driver::Native
+        {
+            if let Err(error) = settings.validate_fire() {
+                return Some(error);
+            }
+        }
     }
     if job::search::active(panel.job) {
         if let Some(error) = job::search::method_problem(panel.program, panel.method, panel.job, &panel.config.search) { return Some(error.into()); }
@@ -1049,21 +1078,38 @@ fn contents(
                 ui.ctx(), &crate::qchem_interfaces::python_env::cached(module),
             );
         }
-        let response = ui
-            .add(
-                egui::Button::new(
-                    egui::RichText::new(code.label)
-                        .small()
-                        .color(if code.ready { ACCENT } else { WARNING }),
+        let mut status = |ui: &mut egui::Ui| {
+            let response = ui
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new(code.label)
+                            .small()
+                            .color(if code.ready { ACCENT } else { WARNING }),
+                    )
+                    .small(),
                 )
-                .small(),
-            )
-            .on_hover_text(&code.detail);
-        if response.clicked_once() {
-            state.configure = true;
+                .on_hover_text(&code.detail);
+            if response.clicked_once() {
+                state.configure = true;
+            }
+        };
+        if panel.program == QcProgram::So3lr {
+            ui.horizontal_wrapped(|ui| {
+                status(ui);
+                ui.label("CPU cores");
+                ui.add_enabled(
+                    !task.is_running(),
+                    egui::DragValue::new(&mut panel.config.nproc).range(1..=4),
+                );
+                ui.small("float64").on_hover_text("Isolated molecule, double precision");
+            });
+        } else {
+            status(ui);
         }
         electronic_state_row(ui, panel, mol, task.is_running());
-        resources_row(ui, panel, task.is_running());
+        if panel.program != QcProgram::So3lr {
+            resources_row(ui, panel, task.is_running());
+        }
         if panel.has_input_file() && panel.advanced {
             ui.label(
                 egui::RichText::new(

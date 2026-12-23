@@ -1,6 +1,9 @@
 pub mod attach;
 pub mod builder_ui;
+pub(crate) mod chelate;
 pub(crate) mod coordination;
+pub(crate) mod crown;
+pub(crate) mod sandwich;
 pub mod fragments;
 pub mod custom_fragments;
 pub mod export;

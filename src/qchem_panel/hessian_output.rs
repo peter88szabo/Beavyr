@@ -26,7 +26,7 @@ pub(crate) fn load(output: &QcRunOutput, path: &Path) -> Result<HessianData, Str
         )?)?,
         QcProgram::Behemoth => hessian_io::geometry(&read(&dir.join("hess/input.xyz"))?)?,
         QcProgram::Dreiding => hessian_io::geometry(&read(&dir.join("hessian_geometry.xyz"))?)?,
-        QcProgram::PySCF | QcProgram::Psi4 | QcProgram::Psi4Py => {
+        QcProgram::PySCF | QcProgram::Psi4 | QcProgram::Psi4Py | QcProgram::So3lr => {
             hessian_io::geometry(&read(&dir.join("final.xyz"))?)?
         }
         QcProgram::SparrowPy => hessian_io::geometry(&read(&dir.join("geometry.xyz"))?)?,

@@ -152,6 +152,7 @@ impl QcPanelState {
     pub fn summary_line(&self) -> String {
         let method = match self.method {
             None => "force field".to_string(),
+            Some(QcMethod::So3lr) => return format!("{} · {}", self.config.so3lr.model.label(), self.job.label()),
             Some(QcMethod::Dft) => {
                 let functional = match self.program {
                     QcProgram::Orca => {

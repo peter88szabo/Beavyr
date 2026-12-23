@@ -117,7 +117,7 @@ impl Settings {
 static SETTINGS: Mutex<Vec<(&'static str, Settings)>> = Mutex::new(Vec::new());
 
 fn config_path(module: &str) -> Option<PathBuf> {
-    if !matches!(module, "pyscf" | "psi4" | "scine_sparrow") {
+    if !matches!(module, "pyscf" | "psi4" | "scine_sparrow" | "so3lr") {
         return None;
     }
     super::super::config::config_path_for(super::super::program::QcProgram::Xtb)

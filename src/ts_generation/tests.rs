@@ -344,7 +344,7 @@ fn failed_gradient_does_not_switch_to_a_different_energy_surface() {
         config,
         vec!["H".into(), "H".into()],
         scratch.0.join("energy"),
-        control.clone(),
+        &control,
     );
     assert!(objective
         .energy(&[0.0, 0.0, 0.0, 2.0, 0.0, 0.0])
@@ -371,7 +371,7 @@ fn cancelling_terminates_the_running_energy_process() {
     let workdir = scratch.0.join("energy");
     let worker = std::thread::spawn(move || {
         let mut objective =
-            EnergyGradient::new(config, vec!["H".into(), "H".into()], workdir, task_control);
+            EnergyGradient::new(config, vec!["H".into(), "H".into()], workdir, &task_control);
         objective.energy(&[0.0, 0.0, 0.0, 2.0, 0.0, 0.0])
     });
     let wait = Instant::now();
@@ -506,7 +506,7 @@ fn both_backends_preserve_units_method_and_cache_a_repeated_geometry() {
             config,
             vec!["H".into(), "H".into()],
             workdir.clone(),
-            control.clone(),
+            &control,
         );
         let x = [0.0, 0.0, 0.0, 2.123456789, 0.0, 0.0];
         assert_eq!(objective.energy(&x).unwrap(), -1.25);
@@ -566,6 +566,42 @@ fn both_panel_modes_render_without_changing_the_viewer() {
 }
 
 #[test]
+#[ignore = "requires a configured SO3LR 0.2.1 interpreter"]
+fn installed_so3lr_generates_both_paths_without_an_executable() {
+    AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+    // Deformed water exercises the interfaces without implying a physical TS.
+    let a = Endpoint {
+        name: "water".into(),
+        atoms: ["O", "H", "H"].map(String::from).to_vec(),
+        positions: vec![Vec3::ZERO, Vec3::new(0.96, 0., 0.), Vec3::new(-0.24, 0.93, 0.)],
+    };
+    let mut b = a.clone();
+    b.positions[1].x = 1.16;
+    for algorithm in [Algorithm::Rda, Algorithm::PoorMansNeb] {
+        let mut state = TsGeneration::default();
+        state.program = QcProgram::So3lr;
+        state.reactant = Some(a.clone());
+        state.product = Some(b.clone());
+        state.method.nproc = 4;
+        state.parameters.algorithm = algorithm;
+        state.parameters.gamma_values = "0.25 0.5 0.75".into();
+        state.parameters.options.max_conditional_steps = 3;
+        state.parameters.options.max_bracket_attempts = 2;
+        state.parameters.options.poormans_neb_images = 3;
+        state.parameters.options.poormans_neb_maxiter = 5;
+        state.start().unwrap();
+        let result = bevy::tasks::block_on(state.task.take().unwrap()).unwrap();
+        let calls = state.control.evaluations.load(Ordering::Relaxed);
+        println!("{algorithm:?} {calls} evaluations, {} Eh", result.energy_hartree);
+        assert!(calls >= 3);
+        assert!(result.method.contains("Tauri M"));
+        assert!(result.energy_hartree.is_finite());
+        assert_eq!(parse_multi_xyz(&result.guess_xyz).unwrap().len(), 1);
+        assert!(parse_multi_xyz(&result.path_xyz).unwrap().len() >= 3);
+    }
+}
+
+#[test]
 #[ignore = "requires an installed Behemoth executable; set BEAVYR_TEST_BEHEMOTH"]
 fn real_behemoth_runs_both_generators_and_exports_xyz() {
     let binary =
@@ -594,6 +630,7 @@ fn real_behemoth_runs_both_generators_and_exports_xyz() {
         parameters.options.max_bracket_attempts = 2;
         parameters.options.poormans_neb_images = 3;
         parameters.options.poormans_neb_maxiter = 5;
+        let control = RunControl::default();
         let mut objective = EnergyGradient::new(
             BackendConfig {
                 program: QcProgram::Behemoth,
@@ -607,7 +644,7 @@ fn real_behemoth_runs_both_generators_and_exports_xyz() {
             },
             reactant.atoms.clone(),
             scratch.0.join("energy"),
-            Arc::new(RunControl::default()),
+            &control,
         );
         let output = generate(
             &mut objective,

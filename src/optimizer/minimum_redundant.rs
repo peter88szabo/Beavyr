@@ -7,11 +7,11 @@
 use anyhow::{bail, Result};
 use ndarray::{Array1, Array2};
 
-use crate::optimizer::linalg_solve::solve_linear_system_array2;
 use crate::optimizer::internal_coords::{
-    analyze_structure, best_fit_dq_to_cart, bpg_matrix, compute_internals, diff_internals, Bpg,
-    ConnectivityModel, InternalCoords,
+    analyze_structure, best_fit_dq_to_cart, bpg_matrix, compute_internals, Bpg, ConnectivityModel,
+    InternalCoords,
 };
+use crate::optimizer::linalg_solve::solve_linear_system_array2;
 use crate::optimizer::redundant_internals::{
     build_redundant_internals, cartesian_gradient_to_redundant, initial_redundant_hessian,
     update_cartesian_from_redundant_step, RedundantInternalSystem,
@@ -111,13 +111,6 @@ impl InternalState {
         match self {
             Self::Simple(s) => &s.ic,
             Self::Pulay(s) => &s.coordinates,
-        }
-    }
-
-    fn q(&self) -> &[f64] {
-        match self {
-            Self::Simple(s) => &s.q,
-            Self::Pulay(s) => &s.q,
         }
     }
 
@@ -388,6 +381,14 @@ fn apply_internal_step(
     }
 }
 
+struct AcceptedStep {
+    x: Vec<f64>,
+    energy: f64,
+    gradient: Vec<f64>,
+    dq: Vec<f64>,
+    cart_step: Vec<f64>,
+}
+
 fn line_search_internal<O: Objective>(
     obj: &mut O,
     x: &[f64],
@@ -395,41 +396,41 @@ fn line_search_internal<O: Objective>(
     energy: f64,
     dq: &[f64],
     opts: &InternalMinimumOptions,
-) -> Result<(Vec<f64>, f64, Vec<f64>, Vec<f64>, Vec<f64>, f64)> {
+) -> Result<Option<AcceptedStep>> {
     let mut scale = 1.0;
     while scale >= opts.min_line_search_scale {
         let scaled_dq: Vec<f64> = dq.iter().map(|v| scale * v).collect();
-        let trial_x = apply_internal_step(state, x, &scaled_dq, opts)?;
-        let trial_energy = obj.energy(&trial_x)?;
-        if trial_energy < energy {
-            let mut trial_grad = vec![0.0; x.len()];
-            let trial_energy = obj.energy_gradient(&trial_x, &mut trial_grad)?;
-            let cart_step: Vec<f64> = trial_x.iter().zip(x.iter()).map(|(a, b)| a - b).collect();
-            return Ok((
-                trial_x,
-                trial_energy,
-                trial_grad,
-                scaled_dq,
-                cart_step,
-                scale,
-            ));
-        }
         scale *= 0.5;
+        let trial_x = apply_internal_step(state, x, &scaled_dq, opts)?;
+        let cart_step: Vec<f64> = trial_x.iter().zip(x).map(|(a, b)| a - b).collect();
+        // An internal trust radius alone cannot bound the nonlinear back-transform.
+        // Allow lever motion of twice the radius (in bohr) per atom. Reject a
+        // divergent fit before sending any coordinates to an external calculator.
+        let limit_sq = (2.0 * opts.max_step_internal).powi(2);
+        if cart_step.chunks_exact(3).any(|d| {
+            let r2 = dot(d, d);
+            !r2.is_finite() || r2 > limit_sq
+        }) {
+            continue;
+        }
+        let mut gradient = vec![0.0; x.len()];
+        let trial_energy = obj.energy_gradient(&trial_x, &mut gradient)?;
+        if !trial_energy.is_finite() || gradient.iter().any(|g| !g.is_finite()) {
+            bail!("Non-finite energy or gradient during the internal-coordinate line search");
+        }
+        if trial_energy < energy
+            || (trial_energy == energy && converged(0.0, &cart_step, &gradient, opts))
+        {
+            return Ok(Some(AcceptedStep {
+                x: trial_x,
+                energy: trial_energy,
+                gradient,
+                dq: scaled_dq,
+                cart_step,
+            }));
+        }
     }
-
-    let scaled_dq: Vec<f64> = dq.iter().map(|v| scale * v).collect();
-    let trial_x = apply_internal_step(state, x, &scaled_dq, opts)?;
-    let mut trial_grad = vec![0.0; x.len()];
-    let trial_energy = obj.energy_gradient(&trial_x, &mut trial_grad)?;
-    let cart_step: Vec<f64> = trial_x.iter().zip(x.iter()).map(|(a, b)| a - b).collect();
-    Ok((
-        trial_x,
-        trial_energy,
-        trial_grad,
-        scaled_dq,
-        cart_step,
-        scale,
-    ))
+    Ok(None)
 }
 
 fn bfgs_update_hessian(hess: &Array2<f64>, step: &[f64], y: &[f64]) -> Array2<f64> {
@@ -466,6 +467,12 @@ pub fn minimize_internal<O: Objective>(
     if x.len() != 3 * nat {
         bail!("internal optimizer expected 3N coordinates");
     }
+    if !(opts.min_line_search_scale > 0.0 && opts.min_line_search_scale <= 1.0)
+        || !opts.max_step_internal.is_finite()
+        || opts.max_step_internal <= 0.0
+    {
+        bail!("Invalid internal step limit or minimum line-search scale");
+    }
     if nat < 2 {
         let mut grad = vec![0.0; x.len()];
         let energy = obj.energy_gradient(&x, &mut grad)?;
@@ -494,6 +501,9 @@ pub fn minimize_internal<O: Objective>(
 
     let mut grad_x = vec![0.0; x.len()];
     let mut energy = obj.energy_gradient(&x, &mut grad_x)?;
+    if !energy.is_finite() || grad_x.iter().any(|g| !g.is_finite()) {
+        bail!("Non-finite energy or gradient at the starting geometry");
+    }
     let mut grad_q = internal_gradient(&state, &grad_x)?;
     let mut trajectory = vec![x.clone()];
     let mut trajectory_energies = vec![energy];
@@ -516,6 +526,7 @@ pub fn minimize_internal<O: Objective>(
         print_header(&opts);
     }
 
+    let mut message = "Maximum optimization steps reached without convergence.";
     for cycle in 1..=opts.max_cycles {
         let mut dq = match opts.method {
             InternalMinimumMethod::SteepestDescent => grad_q.iter().map(|g| -0.7 * g).collect(),
@@ -523,24 +534,21 @@ pub fn minimize_internal<O: Objective>(
         };
         limit_internal_step(&mut dq, opts.max_step_internal);
 
-        let old_x = x.clone();
-        let old_energy = energy;
-        let old_grad_q = grad_q.clone();
-        let old_state = state.clone();
-        let old_hess = hess_q.clone();
-
-        let (trial_x, trial_energy, trial_grad_x, accepted_dq, cart_step, scale) =
-            line_search_internal(obj, &x, &state, energy, &dq, &opts)?;
-        let energy_change = trial_energy - energy;
-
-        x = trial_x;
-        energy = trial_energy;
-        grad_x = trial_grad_x;
+        let Some(step) = line_search_internal(obj, &x, &state, energy, &dq, &opts)? else {
+            message = "No safe downhill step found. Kept the last accepted geometry. Try Cartesian coordinates.";
+            break;
+        };
+        let energy_change = step.energy - energy;
+        let cart_step = step.cart_step;
+        let old_grad_q = grad_q;
+        x = step.x;
+        energy = step.energy;
+        grad_x = step.gradient;
         state = build_state(
             &x,
             opts.coordinate_mode,
             None,
-            Some(old_state.coordinates().clone()),
+            Some(state.coordinates().clone()),
             opts.g_cutoff,
         )?;
         grad_q = internal_gradient(&state, &grad_x)?;
@@ -579,8 +587,9 @@ pub fn minimize_internal<O: Objective>(
         }
 
         if opts.method == InternalMinimumMethod::Bfgs {
-            let y = diff_internals(&grad_q, &old_grad_q, state.coordinates().ndiheds());
-            let candidate = bfgs_update_hessian(&hess_q, &accepted_dq, &y);
+            // Torsion angles wrap at ±π, their gradients do not.
+            let y: Vec<_> = grad_q.iter().zip(&old_grad_q).map(|(a, b)| a - b).collect();
+            let candidate = bfgs_update_hessian(&hess_q, &step.dq, &y);
             if candidate.iter().all(|v| v.is_finite()) {
                 hess_q = candidate;
                 if let InternalState::Pulay(system) = &state {
@@ -592,22 +601,10 @@ pub fn minimize_internal<O: Objective>(
                 }
             }
         }
-
-        if scale <= opts.min_line_search_scale && energy > old_energy {
-            x = old_x;
-            state = old_state;
-            hess_q = old_hess;
-            grad_x = vec![0.0; x.len()];
-            energy = obj.energy_gradient(&x, &mut grad_x)?;
-            grad_q = internal_gradient(&state, &grad_x)?;
-        }
     }
 
     if opts.verbosity > 0 {
-        print_optimization_status(
-            false,
-            "Maximum optimization steps reached without convergence.",
-        );
+        print_optimization_status(false, message);
     }
 
     Ok(InternalMinimumResult {
@@ -615,8 +612,8 @@ pub fn minimize_internal<O: Objective>(
         energy,
         gradient: grad_x,
         converged: false,
-        cycles: opts.max_cycles,
-        message: "Maximum optimization steps reached without convergence.".to_string(),
+        cycles: trajectory.len() - 1,
+        message: message.to_string(),
         coordinates: opts.coordinate_mode,
         trajectory,
         trajectory_energies,
@@ -653,6 +650,73 @@ mod tests {
             grad[4] = pref * dy;
             grad[5] = pref * dz;
             Ok(())
+        }
+    }
+
+    #[test]
+    fn divergent_coordinate_fits_never_reach_the_calculator() {
+        struct NoCalls;
+        impl Objective for NoCalls {
+            fn energy(&mut self, _: &[f64]) -> Result<f64> {
+                panic!("unsafe geometry sent to the calculator")
+            }
+        }
+        let x = [0., 0., 0., 2., 0., 0.];
+        let ic = super::super::internal_coords::internal_coords_from_bonds(2, &[[0, 1]]).unwrap();
+        let mut bpg = bpg_matrix(&x, &ic).unwrap();
+        // Mimic amplification of a null direction in a singular Wilson metric.
+        bpg.inv_g[0][0] = 1e9;
+        let state = InternalState::Simple(SimpleInternalState {
+            ic,
+            q: vec![2.],
+            bpg,
+        });
+        let opts = InternalMinimumOptions::default();
+        let step = line_search_internal(&mut NoCalls, &x, &state, 0., &[0.1], &opts).unwrap();
+        assert!(step.is_none());
+    }
+
+    #[test]
+    fn failed_line_search_returns_only_the_last_accepted_geometry() {
+        struct Uphill;
+        impl Objective for Uphill {
+            fn energy(&mut self, x: &[f64]) -> Result<f64> {
+                Ok(x[3] - x[0])
+            }
+            fn gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<()> {
+                // Every trial is uphill, even if its reported gradient vanishes.
+                if x[3] - x[0] == 2. {
+                    grad[0] = 1.;
+                    grad[3] = -1.;
+                }
+                Ok(())
+            }
+        }
+        let x = vec![0., 0., 0., 2., 0., 0.];
+        for coordinate_mode in [
+            InternalCoordinateMode::SimpleRedundant,
+            InternalCoordinateMode::PulayRedundant,
+        ] {
+            let opts = InternalMinimumOptions {
+                coordinate_mode,
+                verbosity: 0,
+                max_cycles: 2,
+                min_line_search_scale: 1e-5,
+                ..Default::default()
+            };
+            let conn = ConnectivityModel {
+                rcov_disp: vec![1.2, 1.2],
+                kcn: 7.5,
+                facmin: 0.6,
+            };
+            let r = minimize_internal(x.clone(), conn, &mut Uphill, opts).unwrap();
+            assert!(!r.converged);
+            assert!(r.message.contains("No safe downhill step"));
+            assert_eq!(r.x, x);
+            assert_eq!(r.cycles, 0);
+            assert_eq!(r.trajectory, [x.clone()]);
+            assert_eq!(r.trajectory_energies, [2.]);
+            assert_eq!(r.gradient[0], 1.);
         }
     }
 

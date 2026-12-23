@@ -139,6 +139,7 @@ pub fn method_name<'a>(method: QcMethod, functional: &'a str) -> &'a str {
         | QcMethod::GfnFf
         | QcMethod::Tasi
         | QcMethod::Semiempirical => "scf",
+        QcMethod::So3lr => "so3lr",
     }
 }
 

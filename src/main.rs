@@ -26,6 +26,8 @@ mod numerics;
 mod optimizer;
 mod orbitals;
 mod orca_output_ui;
+mod open_file;
+mod output_view;
 mod trajectory_wavefunctions;
 mod polarizability;
 mod surface_controls;

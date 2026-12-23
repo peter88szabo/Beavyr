@@ -8,8 +8,9 @@ use bevy_egui::egui;
 use crate::events::MoleculeChanged;
 use crate::molecule::Molecule;
 use crate::orbitals::{molden::OrbitalData, OrbitalState};
+use crate::output_view::OutputView;
 use crate::qchem_interfaces::{
-    orca_output::{self, Output, Termination},
+    orca_output::{self, Optimization, Output, Termination},
     orca_run,
     program::QcProgram,
     xtb_freq::{self, XtbFreqPanelState, XtbFrequencyTask},
@@ -21,6 +22,7 @@ use crate::ui_style::ResponseExt;
 #[derive(Resource, Default)]
 pub(crate) struct Panel {
     report: Option<Report>,
+    log: Option<OutputView>,
     open: bool,
     pub pending: Option<PathBuf>,
 }
@@ -32,7 +34,6 @@ struct Report {
     vectors: usize,
     loaded_spectrum: bool,
     notes: Vec<String>,
-    log: LogView,
     companions: Vec<PathBuf>,
     conversion: Option<Task<Result<(OrbitalData, String, String), String>>>,
     orbital_message: Option<String>,
@@ -70,9 +71,17 @@ impl Panel {
         targets: Targets<'_>,
         changed: &mut MessageWriter<MoleculeChanged>,
     ) -> Result<String, String> {
-        let bytes = std::fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
-        let text = String::from_utf8(bytes)
-            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+        self.load_text(path, crate::open_file::read_text(path)?, targets, changed)
+            .map(|(summary, _)| summary)
+    }
+
+    pub fn load_text(
+        &mut self,
+        path: &Path,
+        text: String,
+        targets: Targets<'_>,
+        changed: &mut MessageWriter<MoleculeChanged>,
+    ) -> Result<(String, bool), String> {
         let mut output = orca_output::parse(&text).map_err(|e| format!("{}: {e}", name(path)))?;
         let mut notes = Vec::new();
         let mut loaded_modes = false;
@@ -81,7 +90,8 @@ impl Panel {
         let filename = name(path);
         let vectors = output.frequencies.as_ref().map_or(0, |f| f.rows.iter().filter(|r| r.vector.is_some()).count());
 
-        if natoms > 0 && targets.task.is_running() {
+        let replaced = natoms > 0 && !targets.task.is_running();
+        if natoms > 0 && !replaced {
             notes.push("A frequency calculation is running. Reload this output when it finishes to display the geometry and vibrations.".into());
         } else if natoms > 0 {
             let previous = targets.history.before(targets.mol, targets.trajectory);
@@ -143,7 +153,20 @@ impl Panel {
             1 => "1 atom".to_owned(),
             _ => format!("{natoms} atoms"),
         };
-        let summary = format!("{filename} · {status} · {structure}");
+        let mut summary = format!("{filename} · {status} · {structure}");
+        if let Some(spin) = output.spin {
+            summary.push_str(&format!(" · {} {}", spin.reference, spin.values()));
+            if let Some(delta) = spin.deviation() {
+                summary.push_str(&format!(" · Δ {delta:+.6}"));
+            }
+            if spin.large() {
+                summary.push_str(" · Large spin contamination");
+            }
+        }
+        if let Some(check) = output.mode_check() {
+            summary.push_str(" · ");
+            summary.push_str(&check.message());
+        }
         // No vectors are needed in the report. An incompatible or oversized
         // table can still be inspected without storing duplicate matrices.
         if let Some(freq) = &mut output.frequencies {
@@ -156,12 +179,24 @@ impl Panel {
             .into_iter().filter(|p| p.is_file()).collect();
         self.report = Some(Report {
             path: path.to_owned(), output, notes, loaded_modes, vectors, loaded_spectrum, companions,
-            log: LogView { text, ..Default::default() },
             conversion: None,
             orbital_message: None,
         });
+        if let Some(log) = self.log.as_mut().filter(|log| log.path == path) {
+            log.reload(text);
+        } else {
+            self.log = Some(OutputView::new(path.to_owned(), text));
+        }
         self.open = true;
-        Ok(summary)
+        Ok((summary, replaced))
+    }
+
+    pub fn show_text(&mut self, path: &Path, text: String) {
+        self.report = None;
+        self.open = false;
+        let mut log = OutputView::new(path.to_owned(), text);
+        log.show();
+        self.log = Some(log);
     }
 
     pub fn button(&mut self, ui: &mut egui::Ui) {
@@ -169,7 +204,21 @@ impl Panel {
             if ui.button("ORCA output…").on_hover_text(report.path.display().to_string()).clicked_once() {
                 self.open = true;
             }
+        } else if let Some(log) = &mut self.log {
+            if ui.button("Search output…").on_hover_text(log.path.display().to_string()).clicked_once() {
+                log.show();
+            }
         }
+    }
+
+    pub fn text_window(&mut self, ctx: &egui::Context) -> Option<egui::Rect> {
+        let log = self.log.as_mut()?;
+        if (self.open || log.is_open())
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F))
+        {
+            log.show();
+        }
+        log.window(ctx)
     }
 
     pub fn window(
@@ -184,6 +233,7 @@ impl Panel {
         animating_mode: bool,
     ) -> Option<egui::Rect> {
         let report = self.report.as_mut()?;
+        let log = self.log.as_mut()?;
         report.poll_orbitals(mol, layout, orbitals);
         let right = (ctx.viewport_rect().right() - 480.0).max(64.0);
         let result = egui::Window::new("ORCA output")
@@ -201,12 +251,23 @@ impl Panel {
                         self.pending = Some(report.path.clone());
                     }
                 });
+                if ui.button("Search output…")
+                    .on_hover_text("Open the full numbered file in a separate window (Ctrl+F)")
+                    .clicked_once()
+                {
+                    log.show();
+                }
                 let out = &report.output;
                 let (label, color) = termination(out);
                 ui.colored_label(color, egui::RichText::new(label).strong());
+                let search = if out.optimization == Some(Optimization::TransitionState) {
+                    "Transition-state optimisation"
+                } else {
+                    "Geometry optimisation"
+                };
                 match out.converged {
-                    Some(true) => { ui.label("Geometry optimisation converged"); }
-                    Some(false) => { ui.colored_label(egui::Color32::YELLOW, "Geometry optimisation did not converge"); }
+                    Some(true) => { ui.label(format!("{search} converged")); }
+                    Some(false) => { ui.colored_label(egui::Color32::YELLOW, format!("{search} did not converge")); }
                     None => {}
                 }
                 let current = out.geometry.as_ref().is_some_and(|g| g.matches(&mol.atoms, &mol.pos));
@@ -229,6 +290,7 @@ impl Panel {
                     if let Some(m) = out.multiplicity { ui.label(format!("Multiplicity {m}")); }
                     if let Some(version) = &out.version { ui.weak(format!("ORCA {version}")); }
                 });
+                report.spin(ui, log);
                 for note in &report.notes {
                     ui.colored_label(egui::Color32::YELLOW, note);
                 }
@@ -253,17 +315,63 @@ impl Panel {
                 }
                 report.orbital_buttons(ui, current, opt);
                 ui.separator();
-                report.diagnostics(ui);
-                report.log.show(ui);
+                report.diagnostics(ui, log);
             });
         result.map(|r| r.response.rect)
     }
 }
 
 impl Report {
+    fn spin(&self, ui: &mut egui::Ui, log: &mut OutputView) {
+        let Some(spin) = self.output.spin else {
+            if self.output.geometry.is_some() {
+                ui.weak("Spin contamination · no value printed for this geometry");
+            }
+            return;
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Spin contamination");
+            if ui.link(spin.reference)
+                .on_hover_text(format!(
+                    "Jump to line {}. This value belongs to the reference determinant. \
+                     A subsequent CCSD(T) or other correlated energy has its own wavefunction. \
+                     For UKS, use this diagnostic with caution.", spin.line
+                ))
+                .clicked_once()
+            {
+                log.show_line(spin.line);
+            }
+        });
+        ui.label(spin.values());
+        if let Some(delta) = spin.deviation() {
+            let label = if spin.large() {
+                ui.colored_label(egui::Color32::YELLOW, format!("Large spin contamination · Δ {delta:+.6}"))
+            } else {
+                ui.label(format!("Deviation Δ {delta:+.6}"))
+            };
+            label.on_hover_text(
+                "Δ = <S²> − S(S+1). Beavyr flags a deviation of at least 10% of the ideal value, \
+                 or 0.10 for a singlet. This is a screening guide. Broken-symmetry states can \
+                 have an intentional deviation."
+            );
+        }
+    }
+
     fn frequencies(&self, ui: &mut egui::Ui, layout: &mut UiLayout, task: &XtbFrequencyTask, current: bool) {
+        let check = self.output.mode_check();
+        if let Some(check) = check {
+            if check.excessive() {
+                ui.colored_label(egui::Color32::YELLOW, egui::RichText::new(check.message()).strong());
+            } else if check.imaginary.is_none() {
+                ui.weak(check.message());
+            } else {
+                ui.label(check.message());
+            }
+        }
         let Some(freq) = &self.output.frequencies else {
-            ui.weak("No frequencies printed");
+            if check.is_none() {
+                ui.weak("No frequencies printed");
+            }
             return;
         };
         let n = freq.rows.iter().filter(|r| r.cm1 != 0.0).count();
@@ -271,8 +379,10 @@ impl Report {
         ui.horizontal_wrapped(|ui| {
             let unit = if n == 1 { "vibration" } else { "vibrations" };
             ui.strong(format!("{n} {unit}"));
-            if imaginary > 0 {
+            if imaginary > 0 && check.is_none() {
                 ui.colored_label(egui::Color32::YELLOW, format!("{imaginary} imaginary"));
+            } else if check.is_some_and(|c| c.imaginary.is_none()) {
+                ui.weak(format!("{imaginary} imaginary in printed table"));
             }
         });
         let active = task.matches_orca_output(&self.output);
@@ -302,7 +412,7 @@ impl Report {
         });
     }
 
-    fn diagnostics(&self, ui: &mut egui::Ui) {
+    fn diagnostics(&self, ui: &mut egui::Ui, log: &mut OutputView) {
         let diagnostics = &self.output.diagnostics;
         if diagnostics.is_empty() {
             ui.weak("No warnings or errors detected");
@@ -314,7 +424,10 @@ impl Report {
                 for d in diagnostics.iter().filter(|d| d.error).chain(diagnostics.iter().filter(|d| !d.error)) {
                     let color = if d.error { egui::Color32::LIGHT_RED } else { egui::Color32::YELLOW };
                     let repeats = if d.count > 1 { format!(" ×{}", d.count) } else { String::new() };
-                    ui.colored_label(color, format!("Line {}{repeats} · {}", d.line, d.message));
+                    let label = egui::RichText::new(format!("Line {}{repeats} · {}", d.line, d.message)).color(color);
+                    if ui.add(egui::Link::new(label)).on_hover_text("Show this line in the output").clicked_once() {
+                        log.show_line(d.line);
+                    }
                 }
             });
     }
@@ -414,54 +527,87 @@ fn read_orbitals(path: &Path, configured: &str) -> Result<(OrbitalData, String, 
     Ok((data, text, filename))
 }
 
-#[derive(Default)]
-struct LogView {
-    text: String,
-    query: String,
-    // Line number and byte range. Build only on demand and lay out only
-    // visible rows, even for long optimisation or coupled-cluster jobs.
-    visible: Vec<(usize, std::ops::Range<usize>)>,
-    indexed: bool,
-}
-
-impl LogView {
-    fn show(&mut self, ui: &mut egui::Ui) {
-        ui.collapsing("Search output", |ui| {
-            let changed = ui.add(egui::TextEdit::singleline(&mut self.query)
-                .hint_text("Filter lines, e.g. SCF or Mulliken")).changed();
-            if changed || !self.indexed {
-                self.visible.clear();
-                let query = self.query.to_ascii_lowercase();
-                let mut start = 0;
-                for (i, line) in self.text.split_inclusive('\n').enumerate() {
-                    let end = start + line.len();
-                    if query.is_empty() || line.to_ascii_lowercase().contains(&query) {
-                        self.visible.push((i + 1, start..end));
-                    }
-                    start = end;
-                }
-                self.indexed = true;
-            }
-            let count = self.visible.len();
-            let unit = if count == 1 { "line" } else { "lines" };
-            ui.small(format!("{count} {unit}"));
-            let mut view = egui::ScrollArea::both().id_salt("orca_text").max_height(280.0);
-            if changed { view = view.vertical_scroll_offset(0.0); }
-            view.show_rows(ui, ui.text_style_height(&egui::TextStyle::Monospace), self.visible.len(), |ui, range| {
-                for (line, span) in &self.visible[range] {
-                    let text = self.text[span.clone()].trim_end();
-                    ui.add(egui::Label::new(egui::RichText::new(format!("{line:5}   {text}")).monospace())
-                        .wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(text);
-                }
-            });
-        });
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use bevy::ecs::system::SystemState;
+
+    #[test]
+    fn open_file_routes_outputs_and_preserves_a_structure_for_text_only_files() {
+        let mut world = World::new();
+        world.init_resource::<Messages<MoleculeChanged>>();
+        let mut writers = SystemState::<MessageWriter<MoleculeChanged>>::new(&mut world);
+        let mut changed = writers.get_mut(&mut world).unwrap();
+        let mut panel = Panel::default();
+        let mut history = crate::structure_history::StructureHistory::detached();
+        let mut mol = Molecule::empty();
+        let mut xyz = crate::ui::XyzBuffer::default();
+        let mut camera = crate::camera::OrbitCamera::default();
+        let mut settings = crate::settings::MolSettings::default();
+        let mut trajectory = crate::trajectory::TrajectoryState::default();
+        let mut task = XtbFrequencyTask::default();
+        let mut frequencies = XtbFreqPanelState::default();
+        let mut uvvis = crate::uvvis::UvVisState::default();
+        let mut orbitals = OrbitalState::default();
+        let mut layout = UiLayout::default();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        macro_rules! pick {
+            ($file:literal) => {
+                crate::open_file::load(
+                    &root.join($file),
+                    Targets {
+                        mol: &mut mol, settings: &mut settings, camera: &mut camera,
+                        xyz: &mut xyz, trajectory: &mut trajectory, history: &mut history,
+                        frequencies: &mut frequencies, task: &mut task, uvvis: &mut uvvis,
+                        layout: &mut layout,
+                    },
+                    &mut panel, &mut orbitals, &mut changed,
+                )
+            };
+        }
+        assert!(pick!("examples/TS_Gamma-3-6_ZZ-S_11.out").unwrap());
+        assert!(panel.open && panel.report.as_ref().unwrap().loaded_modes);
+        assert_eq!(mol.atoms.len(), 19);
+        let log = panel.log.as_mut().unwrap();
+        log.show();
+        panel.open = false;
+        let ctx = egui::Context::default();
+        let mut frame = ctx.run_ui(Default::default(), |ui| {
+            assert!(panel.text_window(ui.ctx()).is_some());
+        });
+        frame.textures_delta.clear();
+        assert!(pick!("tests/fixtures/h2o2_g98.out").unwrap());
+        assert!(layout.open[Tab::Vibrations.index()]);
+        assert!(panel.report.is_none());
+        assert_eq!(mol.atoms.len(), 4);
+        let imported = task.result.as_ref().unwrap();
+        assert_eq!(imported.frequencies_cm1.len(), 6);
+        assert!(imported.source_note.as_deref().unwrap().contains("xTB"));
+        assert!(task.pending_geometry.is_none());
+        assert!(pick!("tests/fixtures/tracking_water_a.molden").unwrap());
+        assert!(layout.open[Tab::Surface.index()]);
+        assert_eq!(mol.atoms.len(), 3);
+        assert!(pick!("tests/fixtures/behemoth_water_trajectory.xyz").unwrap());
+        assert!(layout.open[Tab::Trajectory.index()]);
+        let frame_count = trajectory.frames.len();
+        assert!(frame_count > 1);
+        let positions = mol.pos.clone();
+        xyz.text = "draft coordinates".into();
+        assert!(!pick!("tests/fixtures/behemoth_ch2o_stddft.log").unwrap());
+        assert!(layout.open[Tab::UvVis.index()]);
+        assert!(uvvis.result.is_some());
+        assert!(!pick!("tests/fixtures/behemoth_water_opt.log").unwrap());
+        assert!(pick!("Cargo.toml").is_err());
+        let log = panel.log.as_ref().unwrap();
+        assert!(log.is_open());
+        assert!(log.path.ends_with("behemoth_water_opt.log"));
+        assert_eq!(mol.pos, positions);
+        assert_eq!(trajectory.frames.len(), frame_count);
+        assert_eq!(xyz.text, "draft coordinates");
+        assert!(pick!("examples/TS_Gamma-3-6_ZZ-S_11_Compound_1.hess").unwrap());
+        assert_eq!(mol.atoms.len(), 19);
+        assert!(trajectory.frames.is_empty());
+    }
 
     #[test]
     fn one_output_loads_geometry_and_modes_then_a_new_spectrum_clears_the_modes() {
@@ -487,7 +633,7 @@ mod tests {
             "examples/TS_Gamma-3-6_ZZ-S_11.out",
         ].iter().enumerate() {
             let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
-            panel.load(&path, Targets {
+            let summary = panel.load(&path, Targets {
                 mol: &mut mol, settings: &mut settings, camera: &mut camera, xyz: &mut xyz,
                 trajectory: &mut trajectory, history: &mut history, frequencies: &mut frequencies,
                 task: &mut task, uvvis: &mut uvvis, layout: &mut layout,
@@ -498,6 +644,9 @@ mod tests {
             assert!(panel.open && !trajectory.playing);
             assert!(task.pending_geometry.is_none());
             if i != 1 {
+                assert!(summary.contains("UHF reference"));
+                assert!(summary.contains("Large spin contamination"));
+                assert!(summary.contains("1 imaginary frequency, as expected"));
                 assert!(task.matches_orca_output(&report.output));
                 assert!(uvvis.result.is_none());
                 assert!(report.loaded_modes && !report.loaded_spectrum);
@@ -511,6 +660,9 @@ mod tests {
                 assert!(r.is_animatable(0) && r.is_animatable(7) && !r.is_animatable(1));
                 task.archive().validate().unwrap();
             } else {
+                assert!(summary.contains("UKS reference"));
+                assert!(!summary.contains("Large spin contamination"));
+                assert!(!summary.contains("imaginary"));
                 assert!(report.loaded_spectrum && !report.loaded_modes);
                 assert!(task.result.is_none());
                 assert!(layout.open[Tab::UvVis.index()]);

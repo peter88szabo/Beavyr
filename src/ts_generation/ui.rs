@@ -391,10 +391,8 @@ fn panel_body(
                 ui.label("Multiplicity");
                 ui.add(egui::DragValue::new(&mut state.multiplicity).range(1..=100));
             });
-            // A Python backend has no executable to point at; it is reached
-            // through the python3 of the environment Beavyr was launched in, and
-            // whether that can import it is answered here before a run starts.
-            let python_ready = crate::qchem_interfaces::xtb_optimize::python_environment_row(
+            // Share the calculator's saved Python interpreter and activation.
+            crate::qchem_interfaces::xtb_optimize::python_environment_row(
                 ui,
                 state.program,
                 state.is_running(),
@@ -414,7 +412,6 @@ fn panel_body(
                 });
                 crate::qchem_interfaces::config::save_path(program, state.path_for(program));
             }
-            let _ = python_ready;
             let atoms = state
                 .reactant
                 .as_ref()

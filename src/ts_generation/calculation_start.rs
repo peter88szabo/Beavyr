@@ -9,6 +9,12 @@ impl TsGeneration {
         if self.program == QcProgram::Dreiding {
             bail!("Choose xTB or Behemoth for TS generation.");
         }
+        if let Some(module) = self.program.python_module() {
+            let environment = crate::qchem_interfaces::python_env::cached(module);
+            if !environment.is_ready() {
+                bail!("{}", environment.detail());
+            }
+        }
         let mol = Molecule {
             atoms: reactant.atoms.clone(),
             pos: reactant.positions.clone(),
@@ -43,13 +49,19 @@ impl TsGeneration {
         let options = self.input_options()?;
         let (prepared_reactant, prepared_product, prepared_parameters) =
             super::endpoint_preparation::prepare(self)?;
-        let configured = self.path_for(self.program).to_string();
-        let configured = &configured;
-        let binary =
-            resolve_program_executable(self.program, configured).map_err(anyhow::Error::msg)?;
-        // Subprocesses change directory; resolve relative executable paths first.
-        let binary =
-            std::fs::canonicalize(binary).context("Could not resolve the executable path")?;
+        let binary = if self.program.needs_binary_path() {
+            let configured = self.path_for(self.program);
+            let path =
+                resolve_program_executable(self.program, configured).map_err(anyhow::Error::msg)?;
+            // Subprocesses change directory, so resolve relative paths first.
+            let absolute =
+                std::fs::canonicalize(path).context("Could not resolve the executable path")?;
+            config::save_path(self.program, configured);
+            absolute
+        } else {
+            // Python backends use their separately configured interpreter.
+            std::path::PathBuf::new()
+        };
         let backend = BackendConfig {
             program: self.program,
             binary,
@@ -57,7 +69,6 @@ impl TsGeneration {
             charge: self.charge,
             multiplicity: self.multiplicity,
         };
-        config::save_path(self.program, configured);
         let reactant = prepared_reactant;
         let product = prepared_product;
         self.reactant = Some(reactant.clone());
@@ -79,7 +90,7 @@ impl TsGeneration {
                 backend,
                 reactant.atoms.clone(),
                 run_dir.join("energy"),
-                control.clone(),
+                &control,
             );
             let result = super::endpoint_relaxation::generate(
                 &mut objective,
@@ -92,6 +103,7 @@ impl TsGeneration {
                 relax_endpoints,
                 &control,
             );
+            drop(objective);
             if control.cancelled.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err(format!(
                     "TS generation cancelled. Scratch files: {}",
