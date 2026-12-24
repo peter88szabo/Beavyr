@@ -177,6 +177,23 @@ mod tests {
             .collect()
     }
 
+    fn rotate_with(points: &[Vec3], rotation: &Mat3) -> Vec<Vec3> {
+        points
+            .iter()
+            .map(|point| {
+                let rotated = mat_vec(
+                    rotation,
+                    [point.x as f64, point.y as f64, point.z as f64],
+                );
+                Vec3::new(
+                    rotated[0] as f32,
+                    rotated[1] as f32,
+                    rotated[2] as f32,
+                )
+            })
+            .collect()
+    }
+
     #[test]
     fn rmsd_of_a_structure_with_itself_is_zero() {
         let a = sample();
@@ -305,6 +322,74 @@ mod tests {
             .collect();
         let report = compare(&moved, &reference).unwrap();
         assert!(report.aligned_rmsd < 1e-4, "{}", report.aligned_rmsd);
+    }
+
+    #[test]
+    fn a_rank_one_linear_counterexample_superposes_to_zero() {
+        // H = P^T Q has rank one here. The old null-space completion filled
+        // U with non-orthogonal columns and reported L/sqrt(3), although these
+        // are exactly the same two-atom structure along different axes.
+        let length = 2.0;
+        let direction = Vec3::new(1.0, 1.0, 1.0).normalize();
+        let mobile = vec![direction * length, -direction * length];
+        let reference = vec![
+            Vec3::new(length, 0.0, 0.0),
+            Vec3::new(-length, 0.0, 0.0),
+        ];
+        let report = compare(&mobile, &reference).unwrap();
+        assert!(
+            report.aligned_rmsd < 1.0e-5,
+            "rank-one alignment left RMSD {}",
+            report.aligned_rmsd
+        );
+        assert!(report.max_atom_deviation < 1.0e-5);
+
+        let superposition = superpose(&mobile, &reference).unwrap();
+        assert!((determinant(&superposition.rotation) - 1.0).abs() < 1.0e-10);
+        assert!(approx_orthogonal(&superposition.rotation));
+    }
+
+    #[test]
+    fn linear_rmsd_is_invariant_to_an_arbitrary_rotation_and_translation() {
+        let direction = Vec3::new(1.0, 2.0, 3.0).normalize();
+        let reference = vec![-2.0 * direction, Vec3::ZERO, 2.0 * direction];
+        let rotation = [
+            [0.36, 0.48, -0.8],
+            [-0.8, 0.6, 0.0],
+            [0.48, 0.64, 0.6],
+        ];
+        let moved: Vec<Vec3> = rotate_with(&reference, &rotation)
+            .iter()
+            .map(|point| *point + Vec3::new(4.0, -3.0, 2.0))
+            .collect();
+        let report = compare(&moved, &reference).unwrap();
+        assert!(
+            report.aligned_rmsd < 1.0e-4,
+            "rigidly moved linear structure left RMSD {}",
+            report.aligned_rmsd
+        );
+    }
+
+    #[test]
+    fn coincident_points_have_a_finite_proper_superposition() {
+        let mobile = vec![Vec3::new(1.0, 2.0, 3.0); 4];
+        let reference = vec![Vec3::new(-2.0, 5.0, 1.0); 4];
+        let report = compare(&mobile, &reference).unwrap();
+        assert!(report.aligned_rmsd < 1.0e-6);
+        let superposition = superpose(&mobile, &reference).unwrap();
+        assert!(superposition.rotation.iter().flatten().all(|v| v.is_finite()));
+        assert!((determinant(&superposition.rotation) - 1.0).abs() < 1.0e-10);
+        assert!(approx_orthogonal(&superposition.rotation));
+    }
+
+    fn approx_orthogonal(matrix: &Mat3) -> bool {
+        let product = matmul(&transpose(matrix), matrix);
+        (0..3).all(|row| {
+            (0..3).all(|col| {
+                let expected = if row == col { 1.0 } else { 0.0 };
+                (product[row][col] - expected).abs() < 1.0e-10
+            })
+        })
     }
 
     #[test]

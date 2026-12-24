@@ -378,14 +378,13 @@ pub fn print_thermo(
     );
 }
 
-pub fn brot_from_coords(xyz_bohr: &[[f64; 3]], mass_amu: &[f64]) -> Vec<f64> {
+pub fn brot_from_coords(xyz_bohr: &[[f64; 3]], mass_amu: &[f64]) -> Result<Vec<f64>, String> {
     let bohr_to_ang = 0.529_177_210_9;
     let mut xyz_ang = Vec::with_capacity(xyz_bohr.len());
     for c in xyz_bohr {
         xyz_ang.push([c[0] * bohr_to_ang, c[1] * bohr_to_ang, c[2] * bohr_to_ang]);
     }
-    let brot = get_brot(&xyz_ang, &mass_amu.to_vec());
-    vec![brot[0], brot[1], brot[2]]
+    Ok(get_brot(&xyz_ang, mass_amu)?.to_vec())
 }
 
 fn all_electronic(thermo: &mut ThermoResults, multiplicity: f64, temp: f64) {
@@ -460,15 +459,31 @@ fn all_rotations(thermo: &mut ThermoResults, brot: &[f64], temp: f64, rot_symmet
     let chiral = ROT_CHIRALITY;
 
     let eps = 1.0e-12;
-    let has_zero = brot.iter().any(|b| *b <= eps);
-    let nonzero: Vec<f64> = brot.iter().copied().filter(|b| *b > eps).collect();
+    let nonzero: Vec<f64> = brot
+        .iter()
+        .copied()
+        .filter(|b| b.is_finite() && *b > eps)
+        .collect();
 
-    let (pf, dof) = if has_zero || nonzero.len() <= 1 {
-        let brot_cm1 = if !nonzero.is_empty() {
-            nonzero.iter().sum::<f64>() / (nonzero.len() as f64)
-        } else {
-            brot[0].max(1.0e-6)
-        };
+    // get_brot uses zero for an absent rotational axis. No positive constants
+    // means an atom (or an explicitly empty rotational input), not a linear
+    // molecule with an arbitrary 1e-6 cm^-1 constant. One or two positive
+    // constants describe the two equivalent rotations of a linear molecule;
+    // three describe a nonlinear rotor.
+    if nonzero.is_empty() {
+        thermo.pfrot = 1.0;
+        thermo.frot = 0.0;
+        thermo.urot = 0.0;
+        thermo.hrot = 0.0;
+        thermo.srot = 0.0;
+        thermo.grot = 0.0;
+        thermo.cvrot = 0.0;
+        thermo.cprot = 0.0;
+        return;
+    }
+
+    let (pf, dof) = if nonzero.len() <= 2 {
+        let brot_cm1 = nonzero.iter().sum::<f64>() / nonzero.len() as f64;
         let theta_r = brot_cm1 * CM1_TO_K;
         let q = (temp / theta_r) * (chiral / sigma);
         (q, 2.0)
@@ -650,6 +665,27 @@ mod tests {
         assert!(text.contains("Thermochemistry"));
         assert!(text.contains("ZPE"));
         assert!(text.contains("Electronic energy"));
+    }
+
+    #[test]
+    fn atomic_linear_and_nonlinear_rotors_have_the_right_degrees_of_freedom() {
+        let temp = 298.15;
+        let rt = RGAS_AU * temp;
+        let atomic = eval_thermo(&[], &[0.0; 3], 12.011, 1.0, temp, 101_325.0, 100.0, 1.0);
+        assert_eq!(atomic.pfrot, 1.0);
+        assert_eq!(atomic.urot, 0.0);
+        assert_eq!(atomic.srot, 0.0);
+        assert_eq!(atomic.grot, 0.0);
+        assert_eq!(atomic.cvrot, 0.0);
+
+        let linear = eval_thermo(&[], &[0.0, 2.0, 2.0], 28.0, 1.0, temp, 101_325.0, 100.0, 1.0);
+        assert!((linear.urot - rt).abs() < 1.0e-14);
+        assert!((linear.cvrot - RGAS_AU).abs() < 1.0e-14);
+        assert!(linear.pfrot.is_finite() && linear.pfrot > 0.0);
+
+        let nonlinear = eval_thermo(&[], &[2.0, 2.0, 2.0], 28.0, 1.0, temp, 101_325.0, 100.0, 1.0);
+        assert!((nonlinear.urot - 1.5 * rt).abs() < 1.0e-14);
+        assert!((nonlinear.cvrot - 1.5 * RGAS_AU).abs() < 1.0e-14);
     }
 }
 

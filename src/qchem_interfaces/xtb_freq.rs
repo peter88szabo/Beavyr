@@ -968,7 +968,7 @@ fn analyze(
             ]
         })
         .collect();
-    let brot_cm1 = thermofuncs::brot_from_coords(&coords_for_brot, &mass);
+    let brot_cm1 = thermofuncs::brot_from_coords(&coords_for_brot, &mass)?;
     let mass_total: f64 = mass.iter().sum();
     const ONE_ATM_PASCAL: f64 = 101_325.0;
     let thermo = thermofuncs::eval_thermo(
@@ -1217,7 +1217,7 @@ fn analyze_imported(
             ]
         })
         .collect();
-    let brot_cm1 = thermofuncs::brot_from_coords(&coords_for_brot, &mass);
+    let brot_cm1 = thermofuncs::brot_from_coords(&coords_for_brot, &mass)?;
     let mass_total: f64 = mass.iter().sum();
     const ONE_ATM_PASCAL: f64 = 101_325.0;
     let thermo = thermofuncs::eval_thermo(
@@ -3729,6 +3729,242 @@ mod tests {
             result.thermo.zpe,
             error * 627.509_474
         );
+    }
+
+    /// Run a real ORCA optimization + frequency job and compare Beavyr's
+    /// analysis with ORCA's own printed thermochemistry, not with a second
+    /// implementation of the same formulas. The one-core water job takes a
+    /// few seconds and is ignored unless ORCA is explicitly made available.
+    #[test]
+    #[ignore = "needs ORCA installed; runs a one-core water Opt Freq job"]
+    fn real_orca_thermochemistry_matches_printed_output() {
+        fn printed_value(text: &str, label: &str) -> f64 {
+            text.lines()
+                .find_map(|line| {
+                    let trimmed = line.trim_start();
+                    if !trimmed.starts_with(label) {
+                        return None;
+                    }
+                    let rest = trimmed
+                        .split_once("...")
+                        .map(|(_, rest)| rest)
+                        .unwrap_or_else(|| &trimmed[label.len()..]);
+                    rest.split_whitespace().next()?.parse().ok()
+                })
+                .unwrap_or_else(|| panic!("ORCA printed no numeric value for {label:?}"))
+        }
+
+        fn printed_rotational_constants(text: &str) -> [f64; 3] {
+            let line = text
+                .lines()
+                .rev()
+                .find(|line| line.contains("Rotational constants in cm-1:"))
+                .expect("ORCA's thermochemistry rotational constants");
+            let values: Vec<f64> = line
+                .split_once(':')
+                .unwrap()
+                .1
+                .split_whitespace()
+                .map(|value| value.parse().unwrap())
+                .collect();
+            values.try_into().expect("three rotational constants")
+        }
+
+        fn assert_eh(label: &str, actual: f64, expected: f64, tolerance: f64) {
+            let difference = actual - expected;
+            println!(
+                "{label:<38} Beavyr {actual:>14.9} Eh  ORCA {expected:>14.9} Eh  diff {difference:>11.3e} Eh"
+            );
+            assert!(
+                difference.abs() <= tolerance,
+                "{label}: Beavyr {actual:.9} Eh vs ORCA {expected:.9} Eh; \
+                 difference {difference:.3e} Eh exceeds {tolerance:.3e} Eh"
+            );
+        }
+
+        let binary = std::env::var("BEAVYR_ORCA_PATH").unwrap_or_else(|_| {
+            "/home/peter/Programs/orca_6_1_1_linux_x86-64_shared_openmpi418/orca".into()
+        });
+        assert!(Path::new(&binary).is_file(), "ORCA was not found at {binary}");
+        let directory = std::env::temp_dir().join(format!(
+            "beavyr-real-orca-thermochemistry-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+
+        let atoms = vec!["O".to_string(), "H".to_string(), "H".to_string()];
+        let positions = [
+            0.0, 0.0, 0.1173, 0.0, 0.7572, -0.4692, 0.0, -0.7572, -0.4692,
+        ];
+        let config = MethodConfig {
+            functional: "HF".into(),
+            basis: "STO-3G".into(),
+            memory_mb: 3000,
+            nproc: 1,
+            ..Default::default()
+        };
+        let files = crate::qchem_interfaces::orca_run::job_files(&directory);
+        let input = crate::qchem_interfaces::orca_run::panel_input_text(
+            crate::qchem_interfaces::job::JobType::OptimizeThenFrequencies,
+            crate::qchem_interfaces::job::QcMethod::Hf,
+            0,
+            1,
+            &config,
+            Default::default(),
+            "",
+            &crate::qchem_interfaces::orca_run::xyz_body(&atoms, &positions),
+        );
+        fs::write(&files.input, input).unwrap();
+
+        let stdout = fs::File::create(&files.output).unwrap();
+        let stderr = fs::File::create(directory.join("orca.stderr")).unwrap();
+        let status = crate::qchem_interfaces::orca_run::run_command(Path::new(&binary), &directory)
+            .env("OMP_NUM_THREADS", "1")
+            .env("OPENBLAS_NUM_THREADS", "1")
+            .env("MKL_NUM_THREADS", "1")
+            .stdout(std::process::Stdio::from(stdout))
+            .stderr(std::process::Stdio::from(stderr))
+            .status()
+            .unwrap();
+        let printed = fs::read_to_string(&files.output).unwrap();
+        crate::qchem_interfaces::orca_run::check_output(&printed, status.success()).unwrap();
+        assert!(crate::qchem_interfaces::orca_run::converged(&printed));
+
+        // Read the settings from ORCA itself. analyze() currently uses one
+        // atmosphere, so any other pressure must be rejected rather than
+        // silently compared with a different standard state.
+        let temperature = printed_value(&printed, "Temperature");
+        let pressure_atm = printed_value(&printed, "Pressure");
+        assert!((pressure_atm - 1.0).abs() < 1.0e-8, "pressure {pressure_atm} atm");
+        let symmetry_line = printed
+            .lines()
+            .find(|line| line.contains("Symmetry Number:"))
+            .expect("ORCA's rotational symmetry number");
+        let rot_symmetry: f64 = symmetry_line
+            .split_once("Symmetry Number:")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let freq_cutoff: f64 = printed
+            .lines()
+            .find(|line| line.contains("reference frequency of"))
+            .expect("ORCA's qRRHO reference frequency")
+            .split_once("reference frequency of")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let orca_brot = printed_rotational_constants(&printed);
+
+        let hessian_text = fs::read_to_string(&files.hessian).unwrap();
+        let hess = crate::qchem_interfaces::orca_hess::parse_orca_hess(&hessian_text).unwrap();
+        let multiplicity = hess.multiplicity.expect("ORCA's multiplicity");
+        assert_eq!(multiplicity, 1, "the input and reference must be the same singlet");
+        let frequency_scale = hess.frequency_scale_factor.unwrap_or(1.0);
+        let coords: Vec<[f64; 3]> = hess
+            .coords_bohr
+            .chunks_exact(3)
+            .map(|xyz| [xyz[0], xyz[1], xyz[2]])
+            .collect();
+        let brot = thermofuncs::brot_from_coords(&coords, &hess.masses_amu).unwrap();
+        let orca_frequencies: Vec<f64> = hess
+            .frequencies_cm1
+            .iter()
+            .copied()
+            .filter(|frequency| *frequency > 0.0)
+            .collect();
+        let intensities = hess.ir_intensities_in_eigenvalue_order();
+        let raw = RawFrequencyOutput {
+            atoms: hess.atoms.clone(),
+            coords_bohr: hess.coords_bohr.clone(),
+            hessian: hess.hessian.clone(),
+            vib_lines: Vec::new(),
+            gradient_bohr: None,
+            masses_amu: Some(hess.masses_amu.clone()),
+            ir_intensities_km_mol: (!intensities.is_empty()).then_some(intensities),
+        };
+        let result = analyze(
+            raw,
+            multiplicity,
+            EckartMode::VibRot,
+            temperature,
+            freq_cutoff,
+            frequency_scale,
+            rot_symmetry,
+        )
+        .unwrap();
+
+        assert_eq!(result.zero_indices.len(), 6);
+        assert_eq!(result.positive_indices.len(), orca_frequencies.len());
+        let beavyr_frequencies: Vec<f64> = result
+            .positive_indices
+            .iter()
+            .map(|&index| result.frequencies_cm1[index])
+            .collect();
+        for (index, (&actual, &expected)) in beavyr_frequencies
+            .iter()
+            .zip(&orca_frequencies)
+            .enumerate()
+        {
+            println!("vibration {index}: Beavyr {actual:.6} cm-1, ORCA {expected:.6} cm-1");
+            assert!((actual - expected).abs() < 1.0, "vibration {index}");
+        }
+
+        println!(
+            "Settings: T={temperature} K, p={pressure_atm} atm, multiplicity={multiplicity}, \
+             sigma={rot_symmetry}, scale={frequency_scale}, qRRHO reference={freq_cutoff} cm-1"
+        );
+        // ORCA's rotational-spectrum and thermochemistry blocks differ by
+        // about 2e-5 cm-1 here. Allow 5e-6 relative for that printed-block and
+        // physical-constant convention difference, while still catching a
+        // missing COM shift or an inertia-tensor sign error.
+        for axis in 0..3 {
+            let difference = brot[axis] - orca_brot[axis];
+            println!(
+                "rotational constant {axis}: Beavyr {:.9} cm-1, ORCA {:.9} cm-1, diff {:.3e}",
+                brot[axis], orca_brot[axis], difference
+            );
+            assert!(
+                difference.abs() <= orca_brot[axis].abs() * 5.0e-6,
+                "rotational constant {axis}: {:?} vs {orca_brot:?}",
+                brot
+            );
+        }
+
+        // ORCA prints eight decimal places in Eh. The 5e-7 Eh guard (about
+        // 0.0003 kcal/mol) covers that rounding plus our independent Eckart
+        // projection/eigensolver and CODATA conventions. It is not an allowance
+        // for a different temperature, pressure, multiplicity or symmetry.
+        let energy_tolerance = 5.0e-7;
+        let electronic = printed_value(&printed, "Electronic energy");
+        assert_eh("ZPE", result.thermo.zpe, printed_value(&printed, "Zero point energy"), energy_tolerance);
+        assert_eh("Thermal vibrational U", result.thermo.uvib, printed_value(&printed, "Thermal vibrational correction"), energy_tolerance);
+        assert_eh("Thermal rotational U", result.thermo.urot, printed_value(&printed, "Thermal rotational correction"), energy_tolerance);
+        assert_eh("Thermal translational U", result.thermo.utrans, printed_value(&printed, "Thermal translational correction"), energy_tolerance);
+        assert_eh("Total thermal correction", result.thermo.utherm, printed_value(&printed, "Total thermal correction"), energy_tolerance);
+        assert_eh("Total correction incl. ZPE", result.thermo.utot, printed_value(&printed, "Total correction"), energy_tolerance);
+        assert_eh("Thermal enthalpy RT", result.thermo.htherm - result.thermo.utherm, printed_value(&printed, "Thermal Enthalpy correction"), energy_tolerance);
+        assert_eh("Absolute thermal energy", electronic + result.thermo.utot, printed_value(&printed, "Total thermal energy"), energy_tolerance);
+        assert_eh("Absolute enthalpy", electronic + result.thermo.htot, printed_value(&printed, "Total Enthalpy"), energy_tolerance);
+
+        // ORCA prints T*S, not S, in its entropy table.
+        assert_eh("T*S electronic", temperature * result.thermo.selec, printed_value(&printed, "Electronic entropy"), energy_tolerance);
+        assert_eh("T*S vibrational", temperature * result.thermo.svib, printed_value(&printed, "Vibrational entropy"), energy_tolerance);
+        assert_eh("T*S rotational", temperature * result.thermo.srot, printed_value(&printed, "Rotational entropy"), energy_tolerance);
+        assert_eh("T*S translational", temperature * result.thermo.strans, printed_value(&printed, "Translational entropy"), energy_tolerance);
+        assert_eh("T*S total", temperature * result.thermo.stot, printed_value(&printed, "Final entropy term"), energy_tolerance);
+        assert_eh("G - E(el)", result.thermo.gtot, printed_value(&printed, "G-E(el)"), energy_tolerance);
+        assert_eh("Absolute Gibbs free energy", electronic + result.thermo.gtot, printed_value(&printed, "Final Gibbs free energy"), energy_tolerance);
+
+        fs::remove_dir_all(&directory).unwrap();
     }
 
     /// The scaling factor multiplies frequencies and carries into the

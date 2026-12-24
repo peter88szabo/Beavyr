@@ -1,14 +1,13 @@
 //! Symmetric eigendecomposition and singular value decomposition for 3x3
 //! real matrices, with no BLAS/LAPACK dependency.
 //!
-//! Only the fixed 3x3 case is handled, which is what makes this practical:
-//! a cyclic Jacobi sweep on a 3x3 symmetric matrix converges in a handful of
-//! rotations and needs no pivoting strategy or workspace queries. The SVD is
-//! then built from the eigendecomposition of `A^T A` in the standard way,
-//! which is accurate enough for the superposition problem this exists for
-//! (Kabsch alignment) while staying entirely self-contained.
+//! Only the fixed 3x3 case is handled. The symmetric eigensolver uses cyclic
+//! Jacobi rotations. The SVD uses one-sided Jacobi orthogonalisation of the
+//! columns of `A` itself, rather than forming `A^T A`: the latter squares the
+//! condition number and turns exactly rank-deficient superposition problems
+//! into numerically full-rank ones.
 
-use super::mat3::{mat_vec, matmul, transpose, zeros, Mat3};
+use super::mat3::{matmul, transpose, zeros, Mat3};
 
 /// Eigendecomposition of a real symmetric 3x3 matrix.
 ///
@@ -92,73 +91,165 @@ pub struct Svd3 {
     pub v: Mat3,
 }
 
-/// Computes the SVD of a 3x3 matrix via the eigendecomposition of `A^T A`.
-///
-/// `V` comes from the eigenvectors of `A^T A` and the singular values from
-/// the square roots of its eigenvalues. Each column of `U` is then
-/// `A * v_i / s_i`; for a (near-)zero singular value that division is
-/// undefined, so the corresponding `U` column is instead completed to an
-/// orthonormal basis via a cross product, which keeps `U` a proper rotation
-/// even for rank-deficient input (a planar or linear molecule, in the
-/// superposition case).
-pub fn svd3(a: &Mat3) -> Svd3 {
-    let ata = matmul(&transpose(a), a);
-    let eig = symmetric_eigen3(&ata);
+fn column(matrix: &Mat3, col: usize) -> [f64; 3] {
+    [matrix[0][col], matrix[1][col], matrix[2][col]]
+}
 
-    let mut s = [0.0f64; 3];
-    for i in 0..3 {
-        // Clamp tiny negatives that come from round-off on a semidefinite
-        // matrix; a singular value is never imaginary.
-        s[i] = eig.values[i].max(0.0).sqrt();
+fn set_column(matrix: &mut Mat3, col: usize, value: [f64; 3]) {
+    for row in 0..3 {
+        matrix[row][col] = value[row];
     }
+}
 
-    let v = eig.vectors;
-    let mut u = zeros();
-    const SMALL: f64 = 1.0e-12;
-    let mut valid = [false; 3];
-    for col in 0..3 {
-        if s[col] <= SMALL {
-            continue;
-        }
-        let v_col = [v[0][col], v[1][col], v[2][col]];
-        let av = mat_vec(a, v_col);
-        for row in 0..3 {
-            u[row][col] = av[row] / s[col];
-        }
-        valid[col] = true;
-    }
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
 
-    // Fill any degenerate columns with something orthonormal so `U` stays a
-    // full orthogonal matrix rather than containing zero columns.
-    for col in 0..3 {
-        if valid[col] {
-            continue;
-        }
-        let (a_idx, b_idx) = match col {
-            0 => (1, 2),
-            1 => (2, 0),
-            _ => (0, 1),
-        };
-        if valid[a_idx] && valid[b_idx] {
-            let x = [u[0][a_idx], u[1][a_idx], u[2][a_idx]];
-            let y = [u[0][b_idx], u[1][b_idx], u[2][b_idx]];
-            let cross = [
-                x[1] * y[2] - x[2] * y[1],
-                x[2] * y[0] - x[0] * y[2],
-                x[0] * y[1] - x[1] * y[0],
-            ];
+fn norm(value: [f64; 3]) -> f64 {
+    dot(value, value).sqrt()
+}
+
+/// Orthogonalise against every preceding column, then normalise. Two
+/// modified Gram-Schmidt passes remove both the original projections and the
+/// small components reintroduced by floating-point subtraction.
+fn orthonormal_column(candidate: [f64; 3], u: &Mat3, previous: usize) -> Option<[f64; 3]> {
+    const TOL: f64 = 1.0e-12;
+    let mut result = candidate;
+    for _ in 0..2 {
+        for col in 0..previous {
+            let basis = column(u, col);
+            let projection = dot(result, basis);
             for row in 0..3 {
-                u[row][col] = cross[row];
+                result[row] -= projection * basis[row];
             }
-        } else {
-            // Two or more degenerate directions: fall back to a unit axis,
-            // which is as good as any other choice for a rank <= 1 input.
-            u[col][col] = 1.0;
         }
-        valid[col] = true;
+    }
+    let length = norm(result);
+    (length > TOL).then(|| result.map(|value| value / length))
+}
+
+/// Computes the SVD of a 3x3 matrix with one-sided Jacobi rotations.
+///
+/// The columns of `B = A V` are orthogonalised directly. Once they are
+/// orthogonal, their norms are the singular values and their normalised forms
+/// are the columns of `U`, giving `A = U diag(S) V^T`. Input is scaled to unit
+/// maximum magnitude first, so the convergence and rank tests are relative
+/// rather than dependent on whether a covariance is measured in angstrom,
+/// bohr, or a very small displacement.
+///
+/// Zero and numerically null columns of `U` are completed against *all*
+/// preceding columns. This keeps both factors orthogonal for rank 0, 1, 2,
+/// and 3 inputs; inserting an unrelated unit axis does not.
+pub fn svd3(a: &Mat3) -> Svd3 {
+    assert!(
+        a.iter().flatten().all(|value| value.is_finite()),
+        "svd3 requires finite matrix entries"
+    );
+    let scale = a
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |largest, value| largest.max(value.abs()));
+    if scale == 0.0 {
+        return Svd3 {
+            u: super::mat3::IDENTITY,
+            s: [0.0; 3],
+            v: super::mat3::IDENTITY,
+        };
     }
 
-    Svd3 { u, s, v }
+    let mut b = zeros();
+    for row in 0..3 {
+        for col in 0..3 {
+            b[row][col] = a[row][col] / scale;
+        }
+    }
+    let mut v = super::mat3::IDENTITY;
+
+    const MAX_SWEEPS: usize = 64;
+    for _ in 0..MAX_SWEEPS {
+        let mut changed = false;
+        for (p, q) in [(0usize, 1usize), (0, 2), (1, 2)] {
+            let mut alpha = 0.0;
+            let mut beta = 0.0;
+            let mut gamma = 0.0;
+            for row in 0..3 {
+                alpha += b[row][p] * b[row][p];
+                beta += b[row][q] * b[row][q];
+                gamma += b[row][p] * b[row][q];
+            }
+            if alpha == 0.0
+                || beta == 0.0
+                || gamma.abs() <= 2.0 * f64::EPSILON * (alpha * beta).sqrt()
+            {
+                continue;
+            }
+            changed = true;
+
+            // Stable small root of t^2 + 2*zeta*t - 1 = 0.
+            let zeta = (beta - alpha) / (2.0 * gamma);
+            let sign = if zeta >= 0.0 { 1.0 } else { -1.0 };
+            let t = sign / (zeta.abs() + (zeta * zeta + 1.0).sqrt());
+            let c = 1.0 / (t * t + 1.0).sqrt();
+            let s = t * c;
+            for row in 0..3 {
+                let bp = b[row][p];
+                let bq = b[row][q];
+                b[row][p] = c * bp - s * bq;
+                b[row][q] = s * bp + c * bq;
+
+                let vp = v[row][p];
+                let vq = v[row][q];
+                v[row][p] = c * vp - s * vq;
+                v[row][q] = s * vp + c * vq;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let norms = [norm(column(&b, 0)), norm(column(&b, 1)), norm(column(&b, 2))];
+    let mut order = [0usize, 1, 2];
+    order.sort_by(|&i, &j| norms[j].total_cmp(&norms[i]));
+
+    const ZERO_TOL: f64 = 1.0e-12;
+    let mut u = zeros();
+    let mut sorted_v = zeros();
+    let mut singular_values = [0.0; 3];
+    for col in 0..3 {
+        let old = order[col];
+        set_column(&mut sorted_v, col, column(&v, old));
+
+        let candidate = (norms[old] > ZERO_TOL)
+            .then(|| column(&b, old).map(|value| value / norms[old]));
+        let mut keep_singular_value = false;
+        let mut resolved = candidate.and_then(|value| {
+            let column = orthonormal_column(value, &u, col);
+            keep_singular_value = column.is_some();
+            column
+        });
+        if resolved.is_none() {
+            // At most two orthonormal directions precede this column, so at
+            // least one coordinate axis has a nonzero orthogonal component.
+            for axis in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+                resolved = orthonormal_column(axis, &u, col);
+                if resolved.is_some() {
+                    break;
+                }
+            }
+        }
+        let resolved = resolved.expect("three-dimensional orthogonal completion");
+        set_column(&mut u, col, resolved);
+        if keep_singular_value {
+            singular_values[col] = norms[old] * scale;
+        }
+    }
+
+    Svd3 {
+        u,
+        s: singular_values,
+        v: sorted_v,
+    }
 }
 
 #[cfg(test)]
@@ -168,6 +259,45 @@ mod tests {
 
     fn approx_eq_mat(a: &Mat3, b: &Mat3, tol: f64) -> bool {
         (0..3).all(|i| (0..3).all(|j| (a[i][j] - b[i][j]).abs() < tol))
+    }
+
+    fn reconstruct(decomposed: &Svd3) -> Mat3 {
+        let mut sigma = zeros();
+        for i in 0..3 {
+            sigma[i][i] = decomposed.s[i];
+        }
+        matmul(
+            &matmul(&decomposed.u, &sigma),
+            &transpose(&decomposed.v),
+        )
+    }
+
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next(&mut self) -> f64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 11) as f64 / (1_u64 << 53) as f64
+        }
+    }
+
+    fn random_rotation(rng: &mut Lcg) -> Mat3 {
+        let quaternion = [
+            rng.next() * 2.0 - 1.0,
+            rng.next() * 2.0 - 1.0,
+            rng.next() * 2.0 - 1.0,
+            rng.next() * 2.0 - 1.0,
+        ];
+        let length = quaternion.iter().map(|value| value * value).sum::<f64>().sqrt();
+        let [w, x, y, z] = quaternion.map(|value| value / length);
+        [
+            [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
+            [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
+            [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+        ]
     }
 
     #[test]
@@ -244,6 +374,98 @@ mod tests {
         let d = svd3(&IDENTITY);
         for v in d.s {
             assert!((v - 1.0).abs() < 1e-12, "{:?}", d.s);
+        }
+    }
+
+    #[test]
+    fn svd_of_zero_is_an_orthogonal_rank_zero_decomposition() {
+        let d = svd3(&zeros());
+        assert_eq!(d.s, [0.0; 3]);
+        assert!(approx_eq_mat(&d.u, &IDENTITY, 1.0e-14));
+        assert!(approx_eq_mat(&d.v, &IDENTITY, 1.0e-14));
+        assert!(approx_eq_mat(&reconstruct(&d), &zeros(), 1.0e-14));
+    }
+
+    #[test]
+    fn svd_of_an_arbitrarily_oriented_rank_one_matrix_reconstructs() {
+        let u = [1.0, 1.0, 1.0].map(|value| value / 3.0_f64.sqrt());
+        let v = [1.0, -2.0, 2.0].map(|value| value / 3.0);
+        let mut a = zeros();
+        for row in 0..3 {
+            for col in 0..3 {
+                a[row][col] = 4.0 * u[row] * v[col];
+            }
+        }
+        let d = svd3(&a);
+        assert!((d.s[0] - 4.0).abs() < 1.0e-12, "{:?}", d.s);
+        assert_eq!(d.s[1], 0.0);
+        assert_eq!(d.s[2], 0.0);
+        assert!(approx_eq_mat(&reconstruct(&d), &a, 1.0e-12));
+        assert!(approx_eq_mat(&matmul(&transpose(&d.u), &d.u), &IDENTITY, 1.0e-12));
+        assert!(approx_eq_mat(&matmul(&transpose(&d.v), &d.v), &IDENTITY, 1.0e-12));
+    }
+
+    #[test]
+    fn svd_survives_deterministic_random_rotations_reflections_and_scales() {
+        let mut rng = Lcg(0x4d59_5df4_d0f3_3173);
+        for case in 0..36 {
+            let mut left = random_rotation(&mut rng);
+            let mut right = random_rotation(&mut rng);
+            if case % 2 == 0 {
+                for col in 0..3 {
+                    left[0][col] = -left[0][col];
+                }
+            }
+            if case % 3 == 0 {
+                for col in 0..3 {
+                    right[1][col] = -right[1][col];
+                }
+            }
+
+            let expected = match case % 3 {
+                0 => [5.0, 0.0, 0.0],
+                1 => [5.0, 2.0, 0.0],
+                _ => [5.0, 3.0, 1.0],
+            };
+            let scale = match case % 5 {
+                0 => 1.0e-8,
+                1 => 1.0e8,
+                _ => 1.0,
+            };
+            let mut sigma = zeros();
+            for i in 0..3 {
+                sigma[i][i] = expected[i] * scale;
+            }
+            let a = matmul(&matmul(&left, &sigma), &transpose(&right));
+            let d = svd3(&a);
+            let tolerance = 2.0e-10 * scale;
+
+            assert!(
+                approx_eq_mat(&reconstruct(&d), &a, tolerance),
+                "case {case}, rank {}, scale {scale}: {:?} vs {a:?}",
+                case % 3 + 1,
+                reconstruct(&d)
+            );
+            assert!(
+                approx_eq_mat(&matmul(&transpose(&d.u), &d.u), &IDENTITY, 1.0e-10),
+                "U lost orthogonality in case {case}: {:?}",
+                d.u
+            );
+            assert!(
+                approx_eq_mat(&matmul(&transpose(&d.v), &d.v), &IDENTITY, 1.0e-10),
+                "V lost orthogonality in case {case}: {:?}",
+                d.v
+            );
+            for i in 0..3 {
+                assert!(
+                    (d.s[i] - expected[i] * scale).abs() < tolerance,
+                    "case {case}, singular value {i}: {:?} vs {:?}",
+                    d.s,
+                    expected.map(|value| value * scale)
+                );
+            }
+            assert!((determinant(&d.u).abs() - 1.0).abs() < 1.0e-10);
+            assert!((determinant(&d.v).abs() - 1.0).abs() < 1.0e-10);
         }
     }
 }
