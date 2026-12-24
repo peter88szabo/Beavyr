@@ -368,6 +368,13 @@ impl Snapshot {
         self.trajectory.overlay_dirty = true;
         self.trajectory.last_applied = Some(self.trajectory.current_frame);
         self.calculation.config.nproc = self.calculation.config.nproc.clamp(1, 4);
+        let program = self.calculation.program;
+        let method = self.calculation.method;
+        crate::qchem_interfaces::method::synchronize_method(
+            program,
+            &mut self.calculation.config,
+            method,
+        );
         self.calculation.summary_open = false;
         self.calculation.summary_confirm_close = false;
         self.optimization.method.nproc = self.optimization.method.nproc.clamp(1, 4);

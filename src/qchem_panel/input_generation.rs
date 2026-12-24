@@ -48,20 +48,29 @@ impl QcPanelState {
     pub fn generated_input(&self, atoms: &[String], positions_angstrom: &[f64]) -> String {
         use crate::qchem_interfaces::{orca_run, psi4_run, pyscf_run};
 
+        // The preview and the executed job must use the same synchronized
+        // backend configuration, without mutating the panel's saved state.
+        let mut synchronized = self.config.clone();
+        crate::qchem_interfaces::method::synchronize_method(
+            self.program,
+            &mut synchronized,
+            self.method,
+        );
+        let config = &synchronized;
         let method = self.method.unwrap_or(QcMethod::Dft);
         match self.program {
             QcProgram::So3lr => crate::qchem_interfaces::so3lr_run::script_text(
-                self.job, self.charge, self.multiplicity, &self.config, atoms, positions_angstrom,
+                self.job, self.charge, self.multiplicity, config, atoms, positions_angstrom,
             ).unwrap_or_else(|e| format!("# {e}")),
-            QcProgram::Mrcc => crate::qchem_interfaces::mrcc::input(self.job, method, self.charge, self.multiplicity, &self.config, self.excited, self.wavefunction, atoms, positions_angstrom).unwrap_or_else(|e| format!("# {e}")),
+            QcProgram::Mrcc => crate::qchem_interfaces::mrcc::input(self.job, method, self.charge, self.multiplicity, config, self.excited, self.wavefunction, atoms, positions_angstrom).unwrap_or_else(|e| format!("# {e}")),
             QcProgram::Orca => orca_run::panel_input_text(
                 self.job,
                 method,
                 self.charge,
                 self.multiplicity,
-                &self.config,
+                config,
                 self.excited,
-                &self.config.orca_extra,
+                &config.orca_extra,
                 &orca_run::xyz_body(atoms, positions_angstrom),
             ),
             QcProgram::Psi4 => psi4_run::input_text(
@@ -69,7 +78,7 @@ impl QcPanelState {
                 method,
                 self.charge,
                 self.multiplicity,
-                &self.config,
+                config,
                 self.excited,
                 self.wavefunction,
                 atoms,
@@ -80,7 +89,7 @@ impl QcPanelState {
                 method,
                 self.charge,
                 self.multiplicity,
-                &self.config,
+                config,
                 self.excited,
                 self.wavefunction,
                 atoms,
@@ -91,7 +100,7 @@ impl QcPanelState {
                 method,
                 self.charge,
                 self.multiplicity,
-                &self.config,
+                config,
                 self.excited,
                 self.wavefunction,
                 atoms,

@@ -175,6 +175,103 @@ pub fn method_problem(
     None
 }
 
+/// Reject direct-job/method combinations that would otherwise silently run a
+/// lower-level reference calculation. Hand-written advanced inputs bypass this
+/// check because their contents are explicitly controlled by the user.
+pub fn direct_method_problem(
+    program: QcProgram,
+    method: Option<QcMethod>,
+    job: JobType,
+    options: &Options,
+    wavefunction: bool,
+) -> Option<&'static str> {
+    if program == QcProgram::PySCF && method == Some(QcMethod::Mp2) {
+        if wavefunction {
+            return Some("Direct PySCF MP2 orbital export is not implemented; no reference orbitals will be presented as an MP2 wavefunction. Disable Write orbitals or choose another method.");
+        }
+        if matches!(
+            job,
+            JobType::Hessian
+                | JobType::Frequencies
+                | JobType::OptimizeThenFrequencies
+                | JobType::TdDft
+        ) || (job == JobType::Optimize && !local(program, job, options))
+        {
+            return Some("Direct PySCF MP2 currently supports single-point energies and gradients only. Use the Beavyr driver for optimization, or choose another backend for Hessians, frequencies, and excited states.");
+        }
+    }
+    None
+}
+
 #[path = "geometry_search_coordinates.rs"]
 mod coordinates;
 pub use coordinates::{prepare_ts, remap_dummies, validate};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_mp2_rejects_instead_of_substituting_the_reference_method() {
+        let mut options = Options::default();
+        assert!(direct_method_problem(
+            QcProgram::PySCF,
+            Some(QcMethod::Mp2),
+            JobType::SinglePoint,
+            &options,
+            false,
+        )
+        .is_none());
+        assert!(direct_method_problem(
+            QcProgram::PySCF,
+            Some(QcMethod::Mp2),
+            JobType::Gradient,
+            &options,
+            false,
+        )
+        .is_none());
+        assert!(direct_method_problem(
+            QcProgram::PySCF,
+            Some(QcMethod::Mp2),
+            JobType::Optimize,
+            &options,
+            false,
+        )
+        .is_some());
+        assert!(direct_method_problem(
+            QcProgram::PySCF,
+            Some(QcMethod::Mp2),
+            JobType::Hessian,
+            &options,
+            false,
+        )
+        .is_some());
+        assert!(direct_method_problem(
+            QcProgram::PySCF,
+            Some(QcMethod::Mp2),
+            JobType::SinglePoint,
+            &options,
+            true,
+        )
+        .is_some());
+
+        options.driver = Driver::Beavyr;
+        assert!(direct_method_problem(
+            QcProgram::PySCF,
+            Some(QcMethod::Mp2),
+            JobType::Optimize,
+            &options,
+            false,
+        )
+        .is_none());
+        // The subsequent direct frequency stage is still unsupported.
+        assert!(direct_method_problem(
+            QcProgram::PySCF,
+            Some(QcMethod::Mp2),
+            JobType::OptimizeThenFrequencies,
+            &options,
+            false,
+        )
+        .is_some());
+    }
+}

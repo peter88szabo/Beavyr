@@ -21,6 +21,7 @@ impl QcPanelState {
         }
         self.method = crate::qchem_interfaces::job::default_method(program);
         crate::qchem_interfaces::method::adopt_program_defaults(&mut self.config, program);
+        crate::qchem_interfaces::method::synchronize_method(program, &mut self.config, self.method);
         if crate::qchem_interfaces::job::correlated::unsupported_job(program, self.method, self.job).is_some() {
             self.job = if program == QcProgram::StdaXtb {
                 JobType::TdDft

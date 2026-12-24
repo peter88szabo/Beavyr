@@ -168,7 +168,7 @@ impl QcRunTask {
         positions_angstrom: Vec<f64>,
         charge: i32,
         multiplicity: i32,
-        config: MethodConfig,
+        mut config: MethodConfig,
         excited: ExcitedStateOptions,
         wavefunction: bool,
         // The input as the user wrote it, when they chose to write it. Sent
@@ -178,6 +178,8 @@ impl QcRunTask {
         if self.is_running() {
             return;
         }
+        // Record and execute the same backend-specific method configuration.
+        crate::qchem_interfaces::method::synchronize_method(program, &mut config, method);
         let run_dir = match create_xtb_run_dir(&xtb_scratch_dir()) {
             Ok(dir) => dir,
             Err(err) => {
@@ -275,6 +277,16 @@ pub(crate) fn run_cancellable(
     cancel: &AtomicBool,
     child_slot: &Mutex<Option<Child>>,
 ) -> Result<QcRunOutput, String> {
+    // Direct callers and recursive backend evaluations must obey the same
+    // selected method as the general panel, not stale backend selectors.
+    let mut synchronized_config = config.clone();
+    crate::qchem_interfaces::method::synchronize_method(
+        program,
+        &mut synchronized_config,
+        method,
+    );
+    let config = &synchronized_config;
+
     if program == QcProgram::So3lr {
         if method != Some(QcMethod::So3lr) {
             return Err("Select an SO3LR model first.".into());
@@ -312,6 +324,17 @@ fn run_cancellable_native(
     cancel: &AtomicBool,
     child_slot: &Mutex<Option<Child>>,
 ) -> Result<QcRunOutput, String> {
+    if hand_written.is_none() {
+        if let Some(reason) = crate::qchem_interfaces::job::search::direct_method_problem(
+            program,
+            method,
+            job,
+            &config.search,
+            wavefunction,
+        ) {
+            return Err(reason.into());
+        }
+    }
     if program == QcProgram::Mrcc {
         if let Some(reason) = crate::qchem_interfaces::mrcc::job_problem(method, job) { return Err(reason.into()); }
     }
@@ -359,7 +382,7 @@ fn run_cancellable_native(
             if program == QcProgram::PySCF {
                 let generated = crate::qchem_interfaces::pyscf_run::panel_script_text(job, selected,
                     charge, multiplicity, config, excited, wavefunction, atoms, positions_angstrom);
-                return run_pyscf(job, workdir, atoms, positions_angstrom, charge, multiplicity,
+                return run_pyscf(job, selected, workdir, atoms, positions_angstrom, charge, multiplicity,
                     config, excited, wavefunction, hand_written.or(Some(&generated)), cancel, child_slot);
             }
             if program == QcProgram::Behemoth {
@@ -385,8 +408,8 @@ fn run_cancellable_native(
         }
         return run_dreiding(job, workdir, atoms, positions_angstrom, cancel);
     }
-    // xTB and Behemoth take their level of theory from the settings, not from
-    // a method choice, so they are dispatched before the method is demanded.
+    // Their backend selectors were synchronized from the selected method at
+    // the entry point, so these runners can remain config-driven.
     if matches!(program, QcProgram::Xtb | QcProgram::Behemoth) {
         return run_xtb_family(
             program, job, binary, workdir, atoms, positions_angstrom, charge, multiplicity,
@@ -418,7 +441,7 @@ fn run_cancellable_native(
         }
         QcProgram::PySCF => {
             return run_pyscf(
-                job, workdir, atoms, positions_angstrom, charge, multiplicity, config, excited,
+                job, method, workdir, atoms, positions_angstrom, charge, multiplicity, config, excited,
                 wavefunction, hand_written, cancel, child_slot,
             );
         }
@@ -871,6 +894,7 @@ fn optimise_with_beavyr(
 #[allow(clippy::too_many_arguments)]
 fn run_pyscf(
     job: JobType,
+    method: QcMethod,
     workdir: &Path,
     atoms: &[String],
     positions_angstrom: &[f64],
@@ -899,8 +923,8 @@ fn run_pyscf(
     fs::write(
         &files.script,
         hand_written.map(str::to_string).unwrap_or_else(|| {
-            pyscf_run::script_text(
-                job, charge, multiplicity, config, excited, wavefunction, atoms,
+            pyscf_run::panel_script_text(
+                job, method, charge, multiplicity, config, excited, wavefunction, atoms,
                 positions_angstrom,
             )
         }),
@@ -1600,6 +1624,142 @@ H -0.24 0.92 0.0
         assert!(!last.contains("cycle 1"), "{last}");
         assert_eq!(last.lines().count(), 5, "count, comment, three atoms");
         assert!(last_frame_xyz("").is_none());
+    }
+
+    #[cfg(unix)]
+    fn fake_backend(directory: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        fs::create_dir_all(directory).unwrap();
+        let binary = directory.join("fake backend");
+        fs::write(
+            &binary,
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > argv.txt\nexit 1\n",
+        )
+        .unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+        binary
+    }
+
+    #[cfg(unix)]
+    fn captured_method_args(
+        program: QcProgram,
+        method: QcMethod,
+        config: &MethodConfig,
+        multiplicity: i32,
+        workdir: &Path,
+        binary: &Path,
+    ) -> Vec<String> {
+        fs::create_dir_all(workdir).unwrap();
+        let atoms: Vec<String> = ["O", "H", "H"].iter().map(|s| s.to_string()).collect();
+        let positions = [0.0, 0.0, 0.1173, 0.0, 0.7572, -0.4692, 0.0, -0.7572, -0.4692];
+        let result = run_cancellable(
+            program,
+            Some(method),
+            JobType::SinglePoint,
+            binary,
+            workdir,
+            &atoms,
+            &positions,
+            0,
+            multiplicity,
+            config,
+            ExcitedStateOptions::default(),
+            false,
+            None,
+            &AtomicBool::new(false),
+            &Mutex::new(None),
+        );
+        assert!(result.is_err(), "the fake backend must exit unsuccessfully");
+        fs::read_to_string(workdir.join("energy").join("argv.txt"))
+            .unwrap_or_else(|error| panic!("no argv captured for {program:?}/{method:?}: {error}"))
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn direct_xtb_uses_the_selected_method_not_the_stale_config() {
+        let root = std::env::temp_dir().join(format!("beavyr-xtb-method-args-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let binary = fake_backend(&root);
+        for (method, expected, forbidden) in [
+            (QcMethod::Gfn1, "1", "2"),
+            (QcMethod::Gfn2, "2", "1"),
+        ] {
+            let config = MethodConfig {
+                xtb: crate::qchem_interfaces::method::XtbMethod::GfnFf,
+                ..Default::default()
+            };
+            let args = captured_method_args(
+                QcProgram::Xtb,
+                method,
+                &config,
+                1,
+                &root.join(format!("{method:?}")),
+                &binary,
+            );
+            assert!(args.windows(2).any(|pair| pair == ["--gfn", expected]), "{args:?}");
+            assert!(!args.windows(2).any(|pair| pair == ["--gfn", forbidden]), "{args:?}");
+        }
+        let config = MethodConfig {
+            xtb: crate::qchem_interfaces::method::XtbMethod::Gfn2,
+            ..Default::default()
+        };
+        let args = captured_method_args(
+            QcProgram::Xtb,
+            QcMethod::GfnFf,
+            &config,
+            1,
+            &root.join("gfnff"),
+            &binary,
+        );
+        assert!(args.iter().any(|arg| arg == "--gfnff"), "{args:?}");
+        assert!(!args.iter().any(|arg| arg == "--gfn"), "{args:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn direct_behemoth_uses_the_selected_method_not_the_stale_config() {
+        let root = std::env::temp_dir().join(format!("beavyr-behemoth-method-args-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let binary = fake_backend(&root);
+        for (method, multiplicity, expected) in [
+            (QcMethod::Hf, 1, "hf"),
+            (QcMethod::Hf, 2, "uhf"),
+            (QcMethod::Dft, 1, "rks"),
+            (QcMethod::Dft, 2, "uks"),
+            (QcMethod::Mp2, 1, "mp2"),
+            (QcMethod::RiMp2, 1, "ri-mp2"),
+            (QcMethod::Tasi, 1, "tasi"),
+            (QcMethod::Gfn1, 1, "xtb"),
+        ] {
+            let config = MethodConfig {
+                behemoth: if method == QcMethod::Dft {
+                    crate::qchem_interfaces::method::BehemothMethod::Hf
+                } else {
+                    crate::qchem_interfaces::method::BehemothMethod::Dft
+                },
+                functional: "b3lyp".into(),
+                ..Default::default()
+            };
+            let args = captured_method_args(
+                QcProgram::Behemoth,
+                method,
+                &config,
+                multiplicity,
+                &root.join(format!("{method:?}-{multiplicity}")),
+                &binary,
+            );
+            assert!(args.windows(2).any(|pair| pair == ["--method", expected]), "{method:?}: {args:?}");
+            if method == QcMethod::Dft {
+                assert!(args.windows(2).any(|pair| pair == ["--functional", "b3lyp"]), "{args:?}");
+            } else {
+                assert!(!args.iter().any(|arg| arg == "--functional"), "{method:?}: {args:?}");
+            }
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 }
 

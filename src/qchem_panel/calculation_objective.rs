@@ -3,26 +3,6 @@ use super::*;
 use crate::forcefield::dreiding::objective::BOHR_TO_ANGSTROM;
 use crate::optimizer::traits::Objective;
 use crate::qchem_interfaces::so3lr_worker;
-pub(super) fn configure_method(config: &mut MethodConfig, method: Option<QcMethod>) {
-    use crate::qchem_interfaces::method::{BehemothMethod as B, XtbMethod as X};
-    match method {
-        Some(QcMethod::Hf) => {
-            config.behemoth = B::Hf;
-            config.functional = "hf".into();
-        }
-        Some(QcMethod::Dft) => config.behemoth = B::Dft,
-        Some(QcMethod::Mp2) => config.behemoth = B::Mp2,
-        Some(QcMethod::RiMp2) => config.behemoth = B::RiMp2,
-        Some(QcMethod::Tasi) => config.behemoth = B::Tasi,
-        Some(QcMethod::Gfn1) => {
-            config.behemoth = B::Gfn1Xtb;
-            config.xtb = X::Gfn1;
-        }
-        Some(QcMethod::Gfn2) => config.xtb = X::Gfn2,
-        Some(QcMethod::GfnFf) => config.xtb = X::GfnFf,
-        _ => {}
-    }
-}
 pub(super) struct Evaluator<'a> {
     pub(super) program: QcProgram,
     pub(super) method: Option<QcMethod>,
@@ -167,25 +147,15 @@ pub(super) fn pyscf_script(
     atoms: &[String],
     coords: &[f64],
 ) -> String {
-    let mut config = config.clone();
-    if matches!(method, QcMethod::Hf | QcMethod::Mp2) {
-        config.functional = "hf".into();
-    }
-    let script = crate::qchem_interfaces::pyscf_run::panel_script_text(
+    crate::qchem_interfaces::pyscf_run::panel_script_text(
         job,
         method,
         charge,
         multiplicity,
-        &config,
+        config,
         Default::default(),
         false,
         atoms,
         coords,
-    );
-    if method != QcMethod::Mp2 {
-        return script;
-    }
-    let marker = "write_xyz(\"final.xyz\", mol, \"PySCF geometry\")";
-    script.replace(marker,&format!("{marker}\nfrom pyscf import mp\ncorrelation = mp.MP2(mf)\ncorrelation.kernel()\nenergy = float(correlation.e_tot)\nif not numpy.isfinite(energy):\n    raise RuntimeError('Non-finite MP2 energy')\n"))
-        .replace("g = mf.nuc_grad_method().kernel()","g = correlation.nuc_grad_method().kernel()")
+    )
 }

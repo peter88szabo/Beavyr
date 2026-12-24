@@ -179,6 +179,105 @@ fn correlated_inputs_use_selected_method_and_space() {
     assert!(psi4.to_ascii_lowercase().contains("ccsd(t)"));
 }
 
+#[test]
+fn direct_pyscf_scripts_use_the_selected_method_without_mutating_functional() {
+    let (atoms, coords, config) = water();
+    let hf = pyscf_run::panel_script_text(
+        JobType::SinglePoint,
+        QcMethod::Hf,
+        0,
+        1,
+        &config,
+        Default::default(),
+        false,
+        &atoms,
+        &coords,
+    );
+    assert!(hf.contains("scf.RHF"), "{hf}");
+    assert!(!hf.contains("dft.RKS"), "{hf}");
+    assert!(!hf.contains("mf.xc"), "{hf}");
+
+    // The saved functional remains available for a subsequent DFT selection.
+    let dft = pyscf_run::panel_script_text(
+        JobType::SinglePoint,
+        QcMethod::Dft,
+        0,
+        1,
+        &config,
+        Default::default(),
+        false,
+        &atoms,
+        &coords,
+    );
+    assert!(dft.contains("dft.RKS"), "{dft}");
+    assert!(dft.contains("mf.xc = \"b3lyp\""), "{dft}");
+    assert_eq!(config.functional, "b3lyp");
+
+    let mp2 = pyscf_run::panel_script_text(
+        JobType::SinglePoint,
+        QcMethod::Mp2,
+        0,
+        1,
+        &config,
+        Default::default(),
+        false,
+        &atoms,
+        &coords,
+    );
+    assert!(mp2.contains("from pyscf import mp"), "{mp2}");
+    assert!(mp2.contains("correlation = mp.MP2(mf)"), "{mp2}");
+    assert!(mp2.contains("energy = float(correlation.e_tot)"), "{mp2}");
+    assert!(!mp2.contains("dft.RKS"), "{mp2}");
+    assert_eq!(mp2.matches("print(\"energy %.12f\" % energy)").count(), 1);
+
+    let gradient = pyscf_run::panel_script_text(
+        JobType::Gradient,
+        QcMethod::Mp2,
+        0,
+        1,
+        &config,
+        Default::default(),
+        false,
+        &atoms,
+        &coords,
+    );
+    assert!(gradient.contains("g = correlation.nuc_grad_method().kernel()"), "{gradient}");
+    assert!(!gradient.contains("g = mf.nuc_grad_method().kernel()"), "{gradient}");
+
+    for job in [
+        JobType::Optimize,
+        JobType::Hessian,
+        JobType::Frequencies,
+        JobType::OptimizeThenFrequencies,
+        JobType::TdDft,
+    ] {
+        let script = pyscf_run::panel_script_text(
+            job,
+            QcMethod::Mp2,
+            0,
+            1,
+            &config,
+            Default::default(),
+            false,
+            &atoms,
+            &coords,
+        );
+        assert!(script.starts_with("raise RuntimeError"), "{job:?}: {script}");
+    }
+    let orbitals = pyscf_run::panel_script_text(
+        JobType::SinglePoint,
+        QcMethod::Mp2,
+        0,
+        1,
+        &config,
+        Default::default(),
+        true,
+        &atoms,
+        &coords,
+    );
+    assert!(orbitals.starts_with("raise RuntimeError"), "{orbitals}");
+}
+
 fn scratch(label: &str) -> PathBuf {
     let id = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

@@ -279,6 +279,21 @@ fn electronic_state_row(
     }
 }
 
+fn job_problem(panel: &QcPanelState, job_type: JobType) -> Option<&'static str> {
+    if !(panel.has_input_file() && panel.advanced) {
+        if let Some(reason) = job::search::direct_method_problem(
+            panel.program,
+            panel.method,
+            job_type,
+            &panel.config.search,
+            panel.wavefunction,
+        ) {
+            return Some(reason);
+        }
+    }
+    job::correlated::unsupported_job(panel.program, panel.method, job_type)
+}
+
 fn job_choices(ui: &mut egui::Ui, panel: &mut QcPanelState, running: bool) {
     card(ui).show(ui, |ui| {
         ui.set_min_width((ui.available_width() - 1.0).max(0.0));
@@ -302,7 +317,7 @@ fn job_choices(ui: &mut egui::Ui, panel: &mut QcPanelState, running: bool) {
                         (JobType::TdDft, "UV-Vis / excited states"),
                         (JobType::Mecp, "MECP / Spin crossing"),
                     ] {
-                        let reason = job::correlated::unsupported_job(panel.program, panel.method, job);
+                        let reason = job_problem(panel, job);
                         let response = ui.add_enabled(
                             reason.is_none(),
                             egui::Button::new(label).selected(panel.job == job),
@@ -328,7 +343,7 @@ fn job_choices(ui: &mut egui::Ui, panel: &mut QcPanelState, running: bool) {
                 (JobType::OptimizeThenFrequencies, "Opt+Freq"),
             ]
             {
-                let reason = job::correlated::unsupported_job(panel.program, panel.method, job);
+                let reason = job_problem(panel, job);
                 let response = ui.add_enabled(
                     !running && reason.is_none(),
                     egui::Button::new(label).selected(panel.job == job),
@@ -883,7 +898,7 @@ fn blocking_reason(panel: &QcPanelState, mol: &Molecule, code: &CodeStatus) -> O
     if !code.ready {
         return Some(code.detail.clone());
     }
-    if let Some(reason) = job::correlated::unsupported_job(panel.program, panel.method, panel.job) {
+    if let Some(reason) = job_problem(panel, panel.job) {
         return Some(reason.into());
     }
     if panel.program == QcProgram::So3lr {

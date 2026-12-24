@@ -1,5 +1,5 @@
 //! Calculator connections for existing Behemoth-derived geometry optimizers.
-use super::calculation_objective::{configure_method, Evaluator};
+use super::calculation_objective::Evaluator;
 use super::*;
 use crate::forcefield::dreiding::objective::BOHR_TO_ANGSTROM;
 use crate::optimizer::internal_coords::ConnectivityModel;
@@ -69,7 +69,7 @@ pub(super) fn run(
         binary.to_owned()
     };
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    configure_method(&mut config, method);
+    crate::qchem_interfaces::method::synchronize_method(program, &mut config, method);
     if program == QcProgram::Behemoth {
         return native::run(
             &binary,

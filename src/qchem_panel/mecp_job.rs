@@ -1,5 +1,5 @@
 //! Two independently evaluated spin surfaces and the existing MECP optimizer.
-use super::calculation_objective::{configure_method, Evaluator};
+use super::calculation_objective::Evaluator;
 use super::*;
 #[path = "mecp_orca.rs"]
 mod native;
@@ -63,7 +63,7 @@ pub(super) fn run(
         binary.to_path_buf()
     };
     let mut config = config.clone();
-    configure_method(&mut config, method);
+    crate::qchem_interfaces::method::synchronize_method(program, &mut config, method);
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     if program == QcProgram::Orca
         && config.mecp.driver == crate::qchem_interfaces::job::mecp::Driver::Orca

@@ -1,7 +1,7 @@
 //! Cancellable one-dimensional scans, sharing the calculator's selected backends.
 #[cfg(test)]
 use super::calculation_objective::pyscf_script;
-use super::calculation_objective::{configure_method, Evaluator};
+use super::calculation_objective::Evaluator;
 use super::*;
 use crate::forcefield::dreiding::objective::BOHR_TO_ANGSTROM;
 use crate::optimizer::constrained::optimize_constrained_with_internals;
@@ -108,7 +108,7 @@ pub(super) fn run(
     };
     let binary = absolute_binary.as_deref().unwrap_or(binary);
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    configure_method(&mut config, method);
+    crate::qchem_interfaces::method::synchronize_method(program, &mut config, method);
     let behemoth_native = program == QcProgram::Behemoth && config.scan.driver == Driver::Behemoth;
     let native = program == QcProgram::Orca && config.scan.driver == Driver::Orca;
     let mut report = ScanReport {

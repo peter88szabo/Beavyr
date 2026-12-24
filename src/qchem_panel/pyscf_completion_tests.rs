@@ -47,6 +47,7 @@ fn real_pyscf_preserves_actual_optimization_convergence() {
         };
         let output = run_pyscf(
             JobType::Optimize,
+            QcMethod::Hf,
             &workdir,
             &atoms,
             &positions,
@@ -117,6 +118,7 @@ fn pyscf_optimization_preserves_false_true_and_missing_geometry_status() {
         fs::create_dir_all(workdir).unwrap();
         run_pyscf(
             job,
+            QcMethod::Dft,
             workdir,
             &["H".into(), "H".into()],
             &[0.0, 0.0, 0.0, 0.0, 0.0, 0.74],
@@ -165,4 +167,264 @@ fn pyscf_optimization_preserves_false_true_and_missing_geometry_status() {
         );
     }
     fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn pyscf_runner_preserves_method_and_handwritten_input() {
+    const CHILD: &str = "BEAVYR_PYSCF_METHOD_RUNNER_TEST";
+    let directory = std::env::temp_dir().join(format!(
+        "beavyr-pyscf-method-runner-{}",
+        std::process::id()
+    ));
+    if std::env::var_os(CHILD).is_none() {
+        fs::create_dir_all(&directory).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "qchem_panel::run::pyscf_completion_tests::pyscf_runner_preserves_method_and_handwritten_input",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            .env("XDG_CONFIG_HOME", directory.join("config"))
+            .output()
+            .unwrap();
+        fs::remove_dir_all(&directory).unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    fs::create_dir_all(&directory).unwrap();
+    let binary = directory.join("selected python");
+    let config = crate::qchem_interfaces::config::config_path_for(QcProgram::Xtb)
+        .unwrap()
+        .with_file_name("python_pyscf.ron");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(
+        config,
+        format!(
+            "(interpreter: {:?}, activation: \"\", shell: \"/bin/bash\")",
+            binary.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+    fs::write(
+        &binary,
+        "#!/bin/sh\ncp \"$1\" captured.py\nprintf 'energy -1.1\\nnatoms 3\\n'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let atoms = vec!["O".into(), "H".into(), "H".into()];
+    let positions = [0.0, 0.0, 0.0, 0.0, 0.0, 0.96, 0.92, 0.0, -0.24];
+    for method in [QcMethod::Hf, QcMethod::Dft, QcMethod::Mp2] {
+        let workdir = directory.join(format!("{method:?}"));
+        fs::create_dir_all(&workdir).unwrap();
+        let config = MethodConfig {
+            functional: "b3lyp".into(),
+            basis: "sto-3g".into(),
+            nproc: 1,
+            ..Default::default()
+        };
+        let output = run_pyscf(
+            JobType::SinglePoint,
+            method,
+            &workdir,
+            &atoms,
+            &positions,
+            0,
+            1,
+            &config,
+            ExcitedStateOptions::default(),
+            false,
+            None,
+            &AtomicBool::new(false),
+            &Mutex::new(None),
+        )
+        .unwrap();
+        assert_eq!(output.energetics.final_energy_hartree, Some(-1.1));
+        assert_eq!(config.functional, "b3lyp");
+        let script = fs::read_to_string(workdir.join("captured.py")).unwrap();
+        match method {
+            QcMethod::Hf => {
+                assert!(script.contains("scf.RHF"), "{script}");
+                assert!(!script.contains("dft.RKS"), "{script}");
+            }
+            QcMethod::Dft => {
+                assert!(script.contains("dft.RKS"), "{script}");
+                assert!(script.contains("mf.xc = \"b3lyp\""), "{script}");
+            }
+            QcMethod::Mp2 => {
+                assert!(script.contains("correlation = mp.MP2(mf)"), "{script}");
+                assert!(script.contains("energy = float(correlation.e_tot)"), "{script}");
+                assert!(!script.contains("dft.RKS"), "{script}");
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    let workdir = directory.join("handwritten");
+    fs::create_dir_all(&workdir).unwrap();
+    let sentinel = "# hand-written sentinel\n";
+    run_pyscf(
+        JobType::SinglePoint,
+        QcMethod::Hf,
+        &workdir,
+        &atoms,
+        &positions,
+        0,
+        1,
+        &MethodConfig::default(),
+        ExcitedStateOptions::default(),
+        false,
+        Some(sentinel),
+        &AtomicBool::new(false),
+        &Mutex::new(None),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(workdir.join("captured.py")).unwrap(),
+        sentinel
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+#[ignore = "requires BEAVYR_TEST_PYSCF and an isolated XDG_CONFIG_HOME"]
+fn real_pyscf_direct_method_selection() {
+    let interpreter = std::env::var("BEAVYR_TEST_PYSCF")
+        .expect("set BEAVYR_TEST_PYSCF to the science-environment interpreter");
+    assert!(Path::new(&std::env::var("XDG_CONFIG_HOME").unwrap())
+        .starts_with(std::env::temp_dir()));
+    crate::qchem_interfaces::python_env::launch::save(
+        "pyscf",
+        crate::qchem_interfaces::python_env::launch::Settings {
+            interpreter: interpreter.clone(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let root = std::env::temp_dir().join(format!(
+        "beavyr-real-pyscf-methods-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let atoms = vec!["O".into(), "H".into(), "H".into()];
+    let positions = [0.0, 0.0, 0.0, 0.0, 0.0, 0.96, 0.92, 0.0, -0.24];
+    let config = MethodConfig {
+        functional: "b3lyp".into(),
+        basis: "sto-3g".into(),
+        memory_mb: 1000,
+        nproc: 1,
+        ..Default::default()
+    };
+    let mut energies = Vec::new();
+    for method in [QcMethod::Hf, QcMethod::Dft, QcMethod::Mp2] {
+        let workdir = root.join(format!("{method:?}"));
+        let output = run_cancellable(
+            QcProgram::PySCF,
+            Some(method),
+            JobType::SinglePoint,
+            Path::new(&interpreter),
+            &workdir,
+            &atoms,
+            &positions,
+            0,
+            1,
+            &config,
+            ExcitedStateOptions::default(),
+            false,
+            None,
+            &AtomicBool::new(false),
+            &Mutex::new(None),
+        )
+        .unwrap_or_else(|error| panic!("{method:?} failed: {error}; inspect {}", workdir.display()));
+        let energy = output.energetics.final_energy_hartree.unwrap();
+        assert!(energy.is_finite());
+        energies.push((method, energy));
+        assert_eq!(config.functional, "b3lyp");
+        let script = fs::read_to_string(
+            workdir.join(crate::qchem_interfaces::pyscf_run::SCRIPT_FILE),
+        )
+        .unwrap();
+        match method {
+            QcMethod::Hf => {
+                assert!(script.contains("scf.RHF"), "{script}");
+                assert!(!script.contains("dft.RKS"), "{script}");
+            }
+            QcMethod::Dft => {
+                assert!(script.contains("dft.RKS"), "{script}");
+                assert!(script.contains("mf.xc = \"b3lyp\""), "{script}");
+            }
+            QcMethod::Mp2 => {
+                assert!(script.contains("correlation = mp.MP2(mf)"), "{script}");
+                assert!(!script.contains("dft.RKS"), "{script}");
+            }
+            _ => unreachable!(),
+        }
+    }
+    for (index, (_, energy)) in energies.iter().enumerate() {
+        for (_, other) in energies.iter().skip(index + 1) {
+            assert!((energy - other).abs() > 1.0e-6, "{energies:?}");
+        }
+    }
+
+    let mp2_energy = energies
+        .iter()
+        .find(|(method, _)| *method == QcMethod::Mp2)
+        .unwrap()
+        .1;
+    let gradient_dir = root.join("Mp2Gradient");
+    let gradient = run_cancellable(
+        QcProgram::PySCF,
+        Some(QcMethod::Mp2),
+        JobType::Gradient,
+        Path::new(&interpreter),
+        &gradient_dir,
+        &atoms,
+        &positions,
+        0,
+        1,
+        &config,
+        ExcitedStateOptions::default(),
+        false,
+        None,
+        &AtomicBool::new(false),
+        &Mutex::new(None),
+    )
+    .unwrap_or_else(|error| panic!("MP2 gradient failed: {error}"));
+    assert!((gradient.energetics.final_energy_hartree.unwrap() - mp2_energy).abs() < 1.0e-8);
+    assert!(gradient_dir
+        .join(crate::qchem_interfaces::pyscf_run::GRADIENT_FILE)
+        .is_file());
+
+    let error = run_cancellable(
+        QcProgram::PySCF,
+        Some(QcMethod::Mp2),
+        JobType::Hessian,
+        Path::new(&interpreter),
+        &root.join("UnsupportedMp2Hessian"),
+        &atoms,
+        &positions,
+        0,
+        1,
+        &config,
+        ExcitedStateOptions::default(),
+        false,
+        None,
+        &AtomicBool::new(false),
+        &Mutex::new(None),
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("single-point energies and gradients"), "{error}");
+    println!("PySCF direct method energies: {energies:?}");
+    fs::remove_dir_all(root).unwrap();
 }

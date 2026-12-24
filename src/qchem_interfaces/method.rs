@@ -14,7 +14,7 @@
 
 use crate::molecule::atomic_number;
 
-use super::program::QcProgram;
+use super::{job::QcMethod, program::QcProgram};
 #[path = "optimization_tolerances.rs"]
 pub mod tolerances;
 
@@ -564,6 +564,44 @@ pub fn adopt_program_defaults(config: &mut MethodConfig, program: QcProgram) {
     let (functional, basis) = defaults_for(program);
     config.functional = functional;
     config.basis = basis;
+}
+
+/// Synchronize the backend-specific selector with the method chosen in the
+/// general panel.
+///
+/// This function deliberately does not overwrite `functional`: HF and
+/// correlated PySCF calculations need an HF reference, but that is an
+/// execution-time property of the selected method, not a new persistent DFT
+/// functional. Script generators apply that reference to a cloned config.
+/// Keeping the user's functional intact means HF -> DFT cannot accidentally
+/// turn into an «HF functional» DFT job.
+pub fn synchronize_method(
+    program: QcProgram,
+    config: &mut MethodConfig,
+    method: Option<QcMethod>,
+) {
+    let Some(method) = method else {
+        return;
+    };
+    match program {
+        QcProgram::Xtb => match method {
+            QcMethod::Gfn1 => config.xtb = XtbMethod::Gfn1,
+            QcMethod::Gfn2 => config.xtb = XtbMethod::Gfn2,
+            QcMethod::GfnFf => config.xtb = XtbMethod::GfnFf,
+            _ => {}
+        },
+        QcProgram::Behemoth => match method {
+            QcMethod::Gfn1 => config.behemoth = BehemothMethod::Gfn1Xtb,
+            QcMethod::Tasi => config.behemoth = BehemothMethod::Tasi,
+            QcMethod::Hf => config.behemoth = BehemothMethod::Hf,
+            QcMethod::Dft => config.behemoth = BehemothMethod::Dft,
+            QcMethod::Mp2 => config.behemoth = BehemothMethod::Mp2,
+            QcMethod::RiMp2 => config.behemoth = BehemothMethod::RiMp2,
+            _ => {}
+        },
+        QcProgram::Mrcc => config.mrcc.method = method,
+        _ => {}
+    }
 }
 
 /// Which fields apply to the current program and method.
@@ -1301,5 +1339,49 @@ mod tests {
             let flag = d.flag().expect("a keyword");
             assert_eq!(flag, flag.to_lowercase(), "{}", d.label());
         }
+    }
+
+    #[test]
+    fn method_synchronization_uses_the_selected_xtb_parametrization() {
+        for (selected, expected) in [
+            (QcMethod::Gfn1, XtbMethod::Gfn1),
+            (QcMethod::Gfn2, XtbMethod::Gfn2),
+            (QcMethod::GfnFf, XtbMethod::GfnFf),
+        ] {
+            let mut config = MethodConfig::default();
+            synchronize_method(QcProgram::Xtb, &mut config, Some(selected));
+            assert_eq!(config.xtb, expected);
+        }
+    }
+
+    #[test]
+    fn method_synchronization_does_not_replace_the_users_functional() {
+        for (selected, expected) in [
+            (QcMethod::Gfn1, BehemothMethod::Gfn1Xtb),
+            (QcMethod::Tasi, BehemothMethod::Tasi),
+            (QcMethod::Hf, BehemothMethod::Hf),
+            (QcMethod::Dft, BehemothMethod::Dft),
+            (QcMethod::Mp2, BehemothMethod::Mp2),
+            (QcMethod::RiMp2, BehemothMethod::RiMp2),
+        ] {
+            let mut config = MethodConfig {
+                functional: "b3lyp".into(),
+                ..Default::default()
+            };
+            synchronize_method(QcProgram::Behemoth, &mut config, Some(selected));
+            assert_eq!(config.behemoth, expected);
+            assert_eq!(config.functional, "b3lyp");
+        }
+    }
+
+    #[test]
+    fn method_synchronization_covers_mrcc_and_preserves_other_backends() {
+        let mut config = MethodConfig::default();
+        synchronize_method(QcProgram::Mrcc, &mut config, Some(QcMethod::CcsdT));
+        assert_eq!(config.mrcc.method, QcMethod::CcsdT);
+
+        let before = config.clone();
+        synchronize_method(QcProgram::Orca, &mut config, Some(QcMethod::Gfn1));
+        assert_eq!(config, before);
     }
 }

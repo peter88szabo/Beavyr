@@ -1,4 +1,5 @@
-//! PySCF energy-only CCSD(T), CASSCF and strongly contracted NEVPT2 scripts.
+//! PySCF method-specific script generation, including HF/DFT references,
+//! direct MP2 energies/gradients, and energy-only CCSD(T), CASSCF and NEVPT2.
 //! API references: https://pyscf.org/user/cc.html and https://pyscf.org/user/mrpt.html
 use super::*;
 use crate::qchem_interfaces::job::{correlated, ExcitedStateOptions, QcMethod};
@@ -15,12 +16,58 @@ pub fn panel_script_text(
     atoms: &[String],
     coordinates: &[f64],
 ) -> String {
+    if selected == QcMethod::Mp2 {
+        if !matches!(job, JobType::SinglePoint | JobType::Gradient) || wavefunction {
+            return "raise RuntimeError('Direct PySCF MP2 supports only single-point energies and gradients without orbital export. Use the Beavyr driver for optimization or choose another backend for Hessians, frequencies, and excited states.')\n".into();
+        }
+        let mut reference = config.clone();
+        reference.functional = "hf".into();
+        let script = script_text(
+            job,
+            charge,
+            multiplicity,
+            &reference,
+            excited,
+            false,
+            atoms,
+            coordinates,
+        );
+        let anchor = "write_xyz(\"final.xyz\", mol, \"PySCF geometry\")\n";
+        if !script.contains(anchor) {
+            return "raise RuntimeError('Beavyr could not locate the PySCF MP2 insertion point; no calculation was run.')\n".into();
+        }
+        let correction = r#"
+from pyscf import mp
+correlation = mp.MP2(mf)
+correlation.kernel()
+energy = float(correlation.e_tot)
+if not numpy.isfinite(energy):
+    raise RuntimeError("Non-finite MP2 energy")
+"#;
+        let script = script.replace(anchor, &format!("{correction}\n{anchor}"));
+        if job == JobType::Gradient {
+            let script = script.replace(
+                "g = mf.nuc_grad_method().kernel()",
+                "g = correlation.nuc_grad_method().kernel()",
+            );
+            if !script.contains("g = correlation.nuc_grad_method().kernel()") {
+                return "raise RuntimeError('Beavyr could not select the PySCF MP2 gradient; no calculation was run.')\n".into();
+            }
+            return script;
+        }
+        return script;
+    }
+
+    let mut effective = config.clone();
+    if selected == QcMethod::Hf {
+        effective.functional = "hf".into();
+    }
     if !correlated::energy_only(crate::qchem_interfaces::program::QcProgram::PySCF, selected) {
         return script_text(
             job,
             charge,
             multiplicity,
-            config,
+            &effective,
             excited,
             wavefunction,
             atoms,

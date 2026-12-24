@@ -114,8 +114,12 @@ fn charge_and_multiplicity(ui: &mut egui::Ui, panel: &mut QcPanelState, running:
 /// method has no fitting set for. Either way the basis is switched to something
 /// the new method can use rather than left to fail at run time.
 fn adopt_method_defaults(panel: &mut QcPanelState, method: QcMethod) {
+    crate::qchem_interfaces::method::synchronize_method(
+        panel.program,
+        &mut panel.config,
+        Some(method),
+    );
     if panel.program == QcProgram::Mrcc {
-        panel.config.mrcc.method = method;
         if crate::qchem_interfaces::mrcc::adc(method) { panel.job = JobType::TdDft; }
         else if crate::qchem_interfaces::mrcc::job_problem(Some(method), panel.job).is_some() { panel.job = JobType::SinglePoint; }
     }
@@ -436,6 +440,27 @@ mod tests {
                 "{job:?}"
             );
         }
+    }
+
+    #[test]
+    fn pyscf_hf_and_dft_inputs_follow_the_selected_method() {
+        let mut state = panel();
+        state.set_program(QcProgram::PySCF);
+        assert_eq!(state.method, Some(QcMethod::Hf));
+        assert_eq!(state.config.functional, "b3lyp");
+
+        let atoms: Vec<String> = ["O", "H", "H"].iter().map(|s| s.to_string()).collect();
+        let water = [0.0, 0.0, 0.1173, 0.0, 0.7572, -0.4692, 0.0, -0.7572, -0.4692];
+        let hf = state.generated_input(&atoms, &water);
+        assert!(hf.contains("scf.RHF"), "{hf}");
+        assert!(!hf.contains("dft.RKS"), "{hf}");
+
+        state.method = Some(QcMethod::Dft);
+        adopt_method_defaults(&mut state, QcMethod::Dft);
+        let dft = state.generated_input(&atoms, &water);
+        assert!(dft.contains("dft.RKS"), "{dft}");
+        assert!(dft.contains("mf.xc = \"b3lyp\""), "{dft}");
+        assert_eq!(state.config.functional, "b3lyp");
     }
 }
 

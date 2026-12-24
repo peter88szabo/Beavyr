@@ -107,6 +107,32 @@ fn portable_project_restores_embedded_data_settings_and_camera() {
 }
 
 #[test]
+fn project_restore_reconciles_method_and_backend_selector() {
+    let mut world = world();
+    world.insert_resource(Molecule {
+        atoms: vec!["H".into()],
+        pos: vec![Vec3::ZERO],
+        bonds: vec![],
+        hydrogen_bonds: vec![],
+        topology: None,
+    });
+    {
+        let mut panel = world.resource_mut::<QcPanelState>();
+        panel.program = crate::qchem_interfaces::program::QcProgram::Xtb;
+        panel.method = Some(crate::qchem_interfaces::job::QcMethod::Gfn1);
+        panel.config.xtb = crate::qchem_interfaces::method::XtbMethod::Gfn2;
+    }
+    let saved = Snapshot::capture(&world, Workspace::capture(&egui::Context::default())).unwrap();
+    let loaded: Snapshot = ron::from_str(&ron::ser::to_string(&saved).unwrap()).unwrap();
+    let orbitals = loaded.validate().unwrap();
+    loaded.apply(&mut world, orbitals);
+    assert_eq!(
+        world.resource::<QcPanelState>().config.xtb,
+        crate::qchem_interfaces::method::XtbMethod::Gfn1
+    );
+}
+
+#[test]
 fn frequency_data_survives_without_source_files() {
     let mut world = world();
     let mut panel = XtbFreqPanelState::default();
