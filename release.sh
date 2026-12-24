@@ -13,13 +13,15 @@ fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 case "${1:-}" in
     '') [[ $# == 0 ]] || fail 'Unexpected arguments.'; dry_run=false ;;
     --dry-run) [[ $# == 1 ]] || fail 'Unexpected arguments.'; dry_run=true ;;
+    --rebuild-macos) [[ $# == 1 ]] || fail 'Unexpected arguments.' ;;
     --help|-h)
         printf '%s\n' 'Edit VERSION at the top, then run ./release.sh.' \
             'Use ./release.sh --dry-run to preview without writing or pushing.' \
+            'Use ./release.sh --rebuild-macos to build only the Mac installer from the existing tag (requires gh). This does not publish.' \
             'Includes tracked changes and new source, tests, packaging, CI files, and Images/.' \
             'Other new files must be staged with git add before running this script.'
         exit 0 ;;
-    *) fail 'Usage: ./release.sh [--dry-run|--help]' ;;
+    *) fail 'Usage: ./release.sh [--dry-run|--rebuild-macos|--help]' ;;
 esac
 command -v git >/dev/null || fail 'Install Git first.'
 command -v python3 >/dev/null || fail 'Install Python 3 first.'
@@ -89,8 +91,28 @@ if mode == 'write':
 PY
 }
 update_versions check
+if [[ "${1:-}" == --rebuild-macos ]]; then
+    command -v gh >/dev/null || fail 'Install the GitHub CLI (gh) for a Mac rebuild.'
+    git ls-remote --exit-code --refs "$REMOTE" "refs/tags/$tag" >/dev/null ||
+        fail "Cannot find $tag on $REMOTE. Check the version and your connection."
+    repo=$(gh repo view "$(git remote get-url "$REMOTE")" --json nameWithOwner -q .nameWithOwner)
+    gh workflow run release.yml --repo "$repo" --ref "$branch" -f "macos_tag=$tag"
+    printf 'Requested a universal Mac installer for %s. Download beavyr-macos from the Release workflow in Actions.\n' "$tag"
+    exit 0
+fi
+
+existing_tag() {
+    printf 'The tag %s already exists %s.\n' "$tag" "$1" >&2
+    printf '%s\n' \
+        'If the push failed, use the atomic push command printed on failure.' \
+        'If GitHub could not start a runner, open Actions > Release and re-run the affected job.' \
+        'A re-run uses the original tagged workflow and can publish that release.' \
+        'Use ./release.sh --rebuild-macos for a Mac-only build with the current workflow.' \
+        'To include code or workflow changes, choose a new VERSION.' >&2
+    exit 1
+}
 if git show-ref --verify --quiet "refs/tags/$tag"; then
-    fail "Local tag $tag already exists. Choose a new version, or retry the previous push as printed on failure."
+    existing_tag locally
 fi
 printf 'Release %s from branch %s via %s\n' "$tag" "$branch" "$REMOTE"
 printf '%s\n' 'Installers: Ubuntu, Arch Linux, Windows, macOS (Intel + Apple Silicon).' \
@@ -109,7 +131,7 @@ git var GIT_COMMITTER_IDENT >/dev/null || fail 'Configure your Git name and emai
 remote_refs=$(git ls-remote "$REMOTE" "refs/heads/$branch" "refs/tags/$tag") ||
     fail 'Cannot read the remote. Check your GitHub connection and credentials.'
 if [[ "$remote_refs" == *$'\t'"refs/tags/$tag"* ]]; then
-    fail "Remote tag $tag already exists; choose a new VERSION."
+    existing_tag "on $REMOTE"
 fi
 if [[ "$remote_refs" == *$'\t'"refs/heads/$branch"* ]]; then
     git fetch --no-tags "$REMOTE" "refs/heads/$branch"

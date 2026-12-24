@@ -22,17 +22,33 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      macos_tag:
+        description: 'Rebuild only the Mac installer for an existing tag (e.g. v0.9.0). Leave blank to build all platforms.'
+        type: string
+        required: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   icons:
     name: Render the icon
     runs-on: ubuntu-22.04
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
     steps:
+      - name: Check recovery tag
+        if: inputs.macos_tag != ''
+        env:
+          TAG: ${{ inputs.macos_tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected vX.Y.Z"; exit 1; }
+
       - uses: actions/checkout@v4
+        id: source
         with:
+          ref: ${{ inputs.macos_tag && format('refs/tags/{0}', inputs.macos_tag) || github.sha }}
           sparse-checkout: packaging
           fetch-depth: 1
 
@@ -63,6 +79,7 @@ jobs:
 
   linux:
     name: Linux (.deb)
+    if: inputs.macos_tag == ''
     needs: [icons]
     # Deliberately not ubuntu-latest. A package built on 24.04 will not install
     # on an older machine; built on 22.04 it installs on both.
@@ -140,6 +157,7 @@ jobs:
 
   arch:
     name: Arch Linux (.pkg.tar.zst)
+    if: inputs.macos_tag == ''
     needs: [icons]
     runs-on: ubuntu-22.04
     # Arch is rolling, so the toolchain here moves under us between releases.
@@ -208,6 +226,7 @@ jobs:
 
   windows:
     name: Windows (setup.exe)
+    if: inputs.macos_tag == ''
     needs: [icons]
     runs-on: windows-latest
 
@@ -270,13 +289,24 @@ jobs:
           retention-days: 30
 
   macos:
-    name: macOS (.dmg)
+    name: macOS (.dmg, Intel runner)
     needs: [icons]
-    runs-on: macos-latest
+    # macos-latest uses the ARM pool, which can run out of hosted runners.
+    # Either host can cross-compile both slices of the universal binary.
+    runs-on: macos-26-intel
+    outputs:
+      started: ${{ steps.runner.outputs.started }}
 
-    steps:
+    steps: &macos-build
+      - name: Record runner acquisition
+        id: runner
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
         with:
+          # Use the exact source that supplied the icons, including for a
+          # recovery build of a tag that predates this workflow.
+          ref: ${{ needs.icons.outputs.commit }}
           sparse-checkout: |
             src
             tests
@@ -312,6 +342,7 @@ jobs:
             target/aarch64-apple-darwin/release/Beavyr \
             target/x86_64-apple-darwin/release/Beavyr
           lipo -info stage/beavyr
+          lipo stage/beavyr -verify_arch arm64 x86_64
 
       - name: Build the app and the disk image
         run: |
@@ -325,10 +356,28 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Try the other pool only if GitHub could not start the first job.
+  # Build, signing and upload errors must still block publication.
+  macos_fallback:
+    name: macOS (.dmg, Apple Silicon fallback)
+    needs: [icons, macos]
+    if: >-
+      ${{ !cancelled() && needs.icons.result == 'success' &&
+          (needs.macos.result == 'cancelled' || needs.macos.result == 'failure') &&
+          needs.macos.outputs.started != 'true' }}
+    runs-on: macos-26
+    steps: *macos-build
+
   release:
     name: Publish the release
-    needs: [linux, arch, windows, macos]
-    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+    needs: [linux, arch, windows, macos, macos_fallback]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') &&
+          needs.linux.result == 'success' && needs.arch.result == 'success' &&
+          needs.windows.result == 'success' &&
+          (needs.macos.result == 'success' || needs.macos_fallback.result == 'success') }}
     runs-on: ubuntu-22.04
 
     steps:
@@ -338,8 +387,16 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: List what will be published
-        run: ls -la dist
+      - name: Check that all four installers are present
+        run: |
+          ls -la dist
+          for suffix in .deb .pkg.tar.zst -setup.exe -macos.dmg; do
+            files=(dist/*"$suffix")
+            if [[ ${#files[@]} != 1 || ! -s "${files[0]}" ]]; then
+              echo "::error::Expected one non-empty installer ending in $suffix"
+              exit 1
+            fi
+          done
 
       - name: Create the release
         env:
