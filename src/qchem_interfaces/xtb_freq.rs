@@ -628,12 +628,29 @@ pub(crate) fn run_hess_cancellable(
             fs::read_to_string(super::orca_run::job_files(workdir).output).unwrap_or_default();
         super::orca_run::check_output(&output_text, status.success())?;
     } else if !status.success() {
+        // A parseable Hessian is not evidence that the process succeeded. In
+        // particular, Python backends can write a partial matrix and then exit
+        // nonzero; accepting it would hide the failure and analyse bad data.
         if program == QcProgram::So3lr {
             return Err(super::so3lr_run::failure(&workdir.join("xtb.stderr")));
         }
-        if program == QcProgram::SparrowPy {
+        if program == QcProgram::PySCF {
+            let stderr_text = fs::read_to_string(workdir.join("xtb.stderr")).unwrap_or_default();
+            return Err(format!(
+                "PySCF stopped: {}",
+                super::pyscf_run::failure_detail(&stderr_text)
+            ));
+        }
+        return Err(format!(
+            "{} frequency calculation failed (see xtb.stderr in the run directory)",
+            program.label()
+        ));
+    }
+
+    if program == QcProgram::SparrowPy {
         // Sparrow has no frequency analysis; it hands over the matrix and
-        // Beavyr's own projection and eigensolver do the rest.
+        // Beavyr's own projection and eigensolver do the rest. This parser is
+        // reachable only after the successful-status guard above.
         let text = fs::read_to_string(super::sparrow_run::job_files(workdir).hessian)
             .map_err(|_| "Sparrow wrote no Hessian".to_string())?;
         let (_, symbols, coords) = parse_xyz_angstrom(input_xyz);
@@ -676,19 +693,6 @@ pub(crate) fn run_hess_cancellable(
             masses_amu: None,
             ir_intensities_km_mol: None,
         });
-    }
-
-    if program == QcProgram::PySCF {
-            let stderr_text = fs::read_to_string(workdir.join("xtb.stderr")).unwrap_or_default();
-            return Err(format!(
-                "PySCF stopped: {}",
-                super::pyscf_run::failure_detail(&stderr_text)
-            ));
-        }
-        return Err(format!(
-            "{} frequency calculation failed (see xtb.stderr in the run directory)",
-            program.label()
-        ));
     }
 
     if program == QcProgram::Orca {
@@ -4484,6 +4488,70 @@ mod tests {
         assert_eq!(task.last_multiplicity, 3);
         let result = task.result.as_ref().expect("an analysis");
         assert_eq!(result.atoms.len(), 4);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod process_status_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn run_fake_psi4(label: &str, exit_code: i32) -> Result<RawFrequencyOutput, String> {
+        let dir = xtb_scratch_dir().join(format!(
+            "beavyr_fix3_psi4_{label}_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let binary = dir.join("fake_psi4.sh");
+        fs::write(
+            &binary,
+            format!(
+                "#!/bin/sh\ncat > hessian.txt <<'EOF'\n$hessian\n1 0 0\n0 1 0\n0 0 1\nEOF\nexit {exit_code}\n"
+            ),
+        )
+        .unwrap();
+        let mut permissions = fs::metadata(&binary).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&binary, permissions).unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let child = Mutex::new(None);
+        let result = run_hess_cancellable(
+            QcProgram::Psi4,
+            &binary,
+            &dir,
+            "1\n\nH 0 0 0\n",
+            &["H".to_string()],
+            0,
+            0,
+            1,
+            false,
+            &MethodConfig::default(),
+            &cancel,
+            &child,
+        );
+        let _ = fs::remove_dir_all(&dir);
+        result
+    }
+
+    #[test]
+    fn a_valid_hessian_from_a_failed_psi4_process_is_rejected() {
+        let result = run_fake_psi4("failed", 17);
+        let Err(err) = result else {
+            panic!("a valid-looking Hessian must not hide a nonzero exit");
+        };
+        assert!(err.contains("Psi4"), "{err}");
+        assert!(err.contains("frequency calculation failed"), "{err}");
+    }
+
+    #[test]
+    fn the_same_hessian_is_accepted_when_psi4_succeeds() {
+        let raw = run_fake_psi4("success", 0).expect("successful control run");
+        assert_eq!(raw.hessian.dim(), (3, 3));
+        assert_eq!(raw.hessian[(0, 0)], 1.0);
+        assert_eq!(raw.hessian[(1, 1)], 1.0);
+        assert_eq!(raw.hessian[(2, 2)], 1.0);
     }
 }
 

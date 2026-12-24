@@ -87,7 +87,8 @@ impl LinAlg {
         let tol = 1e-10;
         let iord = 1; // +1 ascending
 
-        let (v_mat, w_vec) = jacobi(&mat, itmax, tol, iord);
+        let (v_mat, w_vec) = jacobi(&mat, itmax, tol, iord)
+            .map_err(|error| anyhow!("eigh: {error}"))?;
 
         let w = Array1::from_vec(w_vec);
         let mut v = Array2::<f64>::zeros((n, n));
@@ -180,5 +181,14 @@ mod tests {
         let t = la.transpose(&a);
         assert_eq!(t.dim(), (3, 2));
         assert_eq!(t[(2, 0)], 7.0);
+    }
+
+    #[test]
+    fn eigh_propagates_numerical_validation_errors() {
+        let mut a = Array2::<f64>::zeros((2, 2));
+        a[(0, 0)] = f64::NAN;
+        let la = LinAlg::new(Backend::Auto).unwrap();
+        let error = la.eigh(&a).expect_err("NaN must not return eigenpairs");
+        assert!(error.to_string().contains("finite"), "{error}");
     }
 }

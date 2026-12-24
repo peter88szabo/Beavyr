@@ -213,20 +213,28 @@ fn run_spectrum_cancellable(
                     *guard = None;
                 }
                 let log = fs::read_to_string(workdir.join(STDOUT_FILE)).unwrap_or_default();
-                // The log is parsed even when the exit status is non-zero:
-                // Behemoth's own error line is the useful message, and the
-                // parser passes it through.
+                // Parse a failed run's log for Behemoth's own diagnostic, but
+                // never promote a parseable spectrum to success when the
+                // process itself failed.
                 let parsed = parse_behemoth_spectrum(
                     &log,
                     &workdir.join(STDOUT_FILE),
                     Some(config.roots as usize),
                 );
-                let molden =
-                    fs::read_to_string(workdir.join(CANONICAL_MOLDEN_FILE)).ok();
-                return match parsed {
-                    Ok(result) => Ok(SpectrumOutput { result, molden }),
-                    Err(err) if status.success() => Err(err),
-                    Err(err) => Err(format!("Behemoth exited with an error: {err}")),
+                return match (status.success(), parsed) {
+                    (true, Ok(result)) => {
+                        let molden =
+                            fs::read_to_string(workdir.join(CANONICAL_MOLDEN_FILE)).ok();
+                        Ok(SpectrumOutput { result, molden })
+                    }
+                    (true, Err(err)) => Err(err),
+                    (false, Ok(_)) => Err(format!(
+                        "Behemoth exited with {status} after printing a parseable spectrum; \
+                         refusing to accept the failed run"
+                    )),
+                    (false, Err(err)) => {
+                        Err(format!("Behemoth exited with {status}: {err}"))
+                    }
                 };
             }
             None => std::thread::sleep(POLL_INTERVAL),
@@ -436,5 +444,63 @@ mod tests {
         assert!(args.contains(&"uks".to_string()), "a triplet is UKS: {args:?}");
         assert!(args.contains(&"12".to_string()), "{args:?}");
         assert!(args.contains(&"-1".to_string()), "{args:?}");
+    }
+
+    #[cfg(unix)]
+    fn run_fake_behemoth(label: &str, exit_code: i32) -> Result<SpectrumOutput, String> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = xtb_scratch_dir().join(format!(
+            "beavyr_fix3_uvvis_{label}_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("fixture.log"),
+            include_str!("../../tests/fixtures/behemoth_ch2o_stda.log"),
+        )
+        .unwrap();
+        let binary = dir.join("fake_behemoth.sh");
+        fs::write(
+            &binary,
+            format!("#!/bin/sh\ncat fixture.log\nexit {exit_code}\n"),
+        )
+        .unwrap();
+        let mut permissions = fs::metadata(&binary).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&binary, permissions).unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let child = Mutex::new(None);
+        let result = run_spectrum_cancellable(
+            &binary,
+            &dir,
+            "1\n\nH 0 0 0\n",
+            0,
+            1,
+            &ExcitedStateConfig::default(),
+            &MethodConfig::default(),
+            &cancel,
+            &child,
+        );
+        let _ = fs::remove_dir_all(&dir);
+        result
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_parseable_spectrum_from_a_failed_process_is_rejected() {
+        let err = run_fake_behemoth("failed", 23)
+            .expect_err("a valid-looking log must not hide a nonzero exit");
+        assert!(err.contains("23"), "{err}");
+        assert!(err.contains("parseable spectrum"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_same_spectrum_is_accepted_when_the_process_succeeds() {
+        let output = run_fake_behemoth("success", 0).expect("successful control run");
+        assert_eq!(output.result.states.len(), 6);
     }
 }

@@ -25,7 +25,7 @@ pub struct Shell {
     /// True when the file declared this angular momentum pure (`[5D]` etc).
     pub spherical: bool,
     pub exponents: Vec<f64>,
-    /// Contraction coefficients exactly as read from the file.
+    /// Contraction coefficients after applying the shell header's scale factor.
     pub raw_coefficients: Vec<f64>,
     /// Coefficients with primitive normalisation folded in and the contraction
     /// renormalised.  Filled by [`Shell::normalize`].
@@ -50,7 +50,9 @@ impl Shell {
     /// difference between `xx` and `xy` is applied later by
     /// [`cartesian_component_norm`], so that a single radial evaluation serves
     /// every component of the shell.
-    pub fn normalize(&mut self) {
+    /// Returns the contraction's self-overlap so parsers can reject singular
+    /// or non-finite contractions instead of silently accepting zero coefficients.
+    pub fn normalize(&mut self) -> f64 {
         let l = self.l as usize;
         let df = double_factorial_odd(l);
 
@@ -82,6 +84,7 @@ impl Shell {
                 c * n * contraction_scale
             })
             .collect();
+        norm_squared
     }
 }
 

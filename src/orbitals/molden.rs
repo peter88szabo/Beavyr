@@ -117,12 +117,13 @@ impl PureFlags {
     }
 }
 
-/// Parse Fortran-style reals, accepting `D` exponents alongside `E`.
+/// Parse a finite Fortran-style real, accepting `D` exponents alongside `E`.
 fn parse_real(token: &str) -> Option<f64> {
     token
         .parse::<f64>()
         .ok()
         .or_else(|| token.replace(['D', 'd'], "E").parse::<f64>().ok())
+        .filter(|value| value.is_finite())
 }
 
 fn section_name(line: &str) -> Option<String> {
@@ -193,7 +194,10 @@ pub fn parse_molden(text: &str) -> Result<OrbitalData, MoldenError> {
     data.layout = BasisLayout::build(&data.shells);
 
     validate(&data)?;
-    conventions::apply(&mut data, text).map_err(|e|err(0,e))?;
+    conventions::apply(&mut data, text).map_err(|e| err(0, e))?;
+    // Convention conversion rewrites shells and can change orbital phases.
+    // Validate the actual returned data, not only the parser's intermediate.
+    validate(&data)?;
     Ok(data)
 }
 
@@ -214,13 +218,30 @@ fn parse_atoms(
             i += 1;
             continue;
         }
-        if parts.len() < 6 {
+        if parts.len() != 6 {
             return Err(err(i + 1, format!("malformed [Atoms] row: {:?}", lines[i])));
         }
+        if !parts[1]
+            .parse::<usize>()
+            .ok()
+            .is_some_and(|index| index > 0)
+        {
+            return Err(err(i + 1, format!("bad [Atoms] atom index {:?}", parts[1])));
+        }
+        if parts[2].parse::<u32>().is_err() {
+            return Err(err(
+                i + 1,
+                format!("bad [Atoms] atomic number {:?}", parts[2]),
+            ));
+        }
         let coord = |k: usize| -> Result<f32, MoldenError> {
-            parse_real(parts[k])
-                .map(|v| v as f32 * scale)
-                .ok_or_else(|| err(i + 1, format!("bad coordinate {:?}", parts[k])))
+            let value = parse_real(parts[k])
+                .ok_or_else(|| err(i + 1, format!("bad coordinate {:?}", parts[k])))?;
+            let scaled = value as f32 * scale;
+            if !scaled.is_finite() {
+                return Err(err(i + 1, format!("non-finite coordinate {:?}", parts[k])));
+            }
+            Ok(scaled)
         };
         data.atoms.push(parts[0].to_string());
         data.positions
@@ -261,8 +282,15 @@ fn parse_gto(
             continue;
         }
 
-        // "<atom index> 0" starts a new atom block.
+        // Only the complete "<atom index> 0" form starts an atom block. An
+        // integer primitive exponent must never be reinterpreted as a centre.
         if let Ok(index) = parts[0].parse::<usize>() {
+            if parts.len() != 2 || parts[1] != "0" {
+                return Err(err(
+                    i + 1,
+                    "expected a [GTO] atom header in the form '<atom index> 0'",
+                ));
+            }
             if index == 0 {
                 return Err(err(i + 1, "[GTO] atom indices are 1-based"));
             }
@@ -272,6 +300,12 @@ fn parse_gto(
         }
 
         // "<shell letter> <n primitives> <scale>"
+        if parts.len() != 3 {
+            return Err(err(
+                i + 1,
+                "shell header must be '<type> <primitive count> <scale>'",
+            ));
+        }
         let Some(l) = angular_momentum(parts[0]) else {
             return Err(err(
                 i + 1,
@@ -284,30 +318,48 @@ fn parse_gto(
         let Some(center) = center else {
             return Err(err(i + 1, "shell appears before any atom index in [GTO]"));
         };
-        let n_prim: usize = parts
-            .get(1)
-            .and_then(|t| t.parse().ok())
-            .ok_or_else(|| err(i + 1, "shell header is missing its primitive count"))?;
+        let n_prim: usize = parts[1].parse().map_err(|_| {
+            err(i + 1, format!("bad shell primitive count {:?}", parts[1]))
+        })?;
+        if n_prim == 0 {
+            return Err(err(i + 1, "a [GTO] shell must contain a primitive"));
+        }
+        let scale = parse_real(parts[2])
+            .ok_or_else(|| err(i + 1, format!("bad shell scale {:?}", parts[2])))?;
+        if scale == 0.0 {
+            return Err(err(i + 1, "a [GTO] shell scale must be nonzero"));
+        }
 
         let mut exponents = Vec::with_capacity(n_prim);
         let mut coefficients = Vec::with_capacity(n_prim);
         for k in 0..n_prim {
             let row = i + 1 + k;
-            let p: Vec<&str> = lines
+            let line = lines
                 .get(row)
-                .ok_or_else(|| err(row, "file ends inside a [GTO] contraction"))?
-                .split_whitespace()
-                .collect();
-            if p.len() < 2 {
-                return Err(err(row + 1, "expected an exponent and a coefficient"));
+                .ok_or_else(|| err(row + 1, "file ends inside a [GTO] contraction"))?;
+            if section_name(line).is_some() {
+                return Err(err(
+                    row + 1,
+                    format!("[GTO] contraction ended after {k} of {n_prim} primitives"),
+                ));
             }
-            exponents.push(
-                parse_real(p[0]).ok_or_else(|| err(row + 1, format!("bad exponent {:?}", p[0])))?,
-            );
-            coefficients.push(
-                parse_real(p[1])
-                    .ok_or_else(|| err(row + 1, format!("bad coefficient {:?}", p[1])))?,
-            );
+            let p: Vec<&str> = line.split_whitespace().collect();
+            if p.len() != 2 {
+                return Err(err(row + 1, "expected exactly an exponent and a coefficient"));
+            }
+            let exponent = parse_real(p[0])
+                .ok_or_else(|| err(row + 1, format!("bad exponent {:?}", p[0])))?;
+            if exponent <= 0.0 {
+                return Err(err(row + 1, "Gaussian exponents must be positive"));
+            }
+            let coefficient = parse_real(p[1])
+                .ok_or_else(|| err(row + 1, format!("bad coefficient {:?}", p[1])))?
+                * scale;
+            if !coefficient.is_finite() {
+                return Err(err(row + 1, "scaled contraction coefficient is not finite"));
+            }
+            exponents.push(exponent);
+            coefficients.push(coefficient);
         }
 
         let mut shell = Shell {
@@ -318,7 +370,16 @@ fn parse_gto(
             raw_coefficients: coefficients,
             coefficients: Vec::new(),
         };
-        shell.normalize();
+        let norm_squared = shell.normalize();
+        if !norm_squared.is_finite() || norm_squared <= 0.0 {
+            return Err(err(
+                i + 1,
+                "a [GTO] contraction must have a positive, finite normalization norm",
+            ));
+        }
+        if shell.coefficients.iter().any(|value| !value.is_finite()) {
+            return Err(err(i + 1, "normalized shell coefficients are not finite"));
+        }
         data.shells.push(shell);
 
         i += 1 + n_prim;
@@ -326,33 +387,90 @@ fn parse_gto(
     Ok(i)
 }
 
+struct MoRecord {
+    line: usize,
+    symmetry: String,
+    energy: f64,
+    occupation: f64,
+    spin: Spin,
+    coefficients: Vec<f64>,
+    seen: Vec<bool>,
+    seen_energy: bool,
+    seen_spin: bool,
+    seen_occupation: bool,
+}
+
+impl MoRecord {
+    fn new(n_basis: usize, line: usize) -> Self {
+        Self {
+            line,
+            symmetry: String::new(),
+            energy: 0.0,
+            occupation: 0.0,
+            spin: Spin::Alpha,
+            coefficients: vec![0.0; n_basis],
+            seen: vec![false; n_basis],
+            seen_energy: false,
+            seen_spin: false,
+            seen_occupation: false,
+        }
+    }
+
+    fn flush(self, data: &mut OrbitalData) -> Result<(), MoldenError> {
+        // Defaults are storage conveniences, not scientific data. Sym= is
+        // optionally omitted by some producers; the other standard metadata
+        // must be present explicitly before an orbital can be returned.
+        if !self.seen_energy {
+            return Err(err(self.line, "incomplete MO record: missing Ene= orbital energy"));
+        }
+        if !self.seen_spin {
+            return Err(err(self.line, "incomplete MO record: missing Spin= metadata"));
+        }
+        if !self.seen_occupation {
+            return Err(err(
+                self.line,
+                "incomplete MO record: missing Occup= occupation",
+            ));
+        }
+        // Zero-initialized random-access storage must never stand in for an
+        // omitted coefficient: presence is tracked independently of the number.
+        if let Some(missing) = self.seen.iter().position(|present| !present) {
+            return Err(err(
+                self.line,
+                format!(
+                    "incomplete MO record: missing coefficient {} of {}",
+                    missing + 1,
+                    self.seen.len()
+                ),
+            ));
+        }
+        let orbital = MolecularOrbital {
+            symmetry: self.symmetry,
+            energy: self.energy,
+            occupation: self.occupation,
+            coefficients: self.coefficients,
+        };
+        match self.spin {
+            Spin::Alpha => data.alpha.push(orbital),
+            Spin::Beta => data.beta.push(orbital),
+        }
+        Ok(())
+    }
+}
+
+fn flush_mo_record(
+    record: &mut Option<MoRecord>,
+    data: &mut OrbitalData,
+) -> Result<(), MoldenError> {
+    if let Some(record) = record.take() {
+        record.flush(data)?;
+    }
+    Ok(())
+}
+
 fn parse_mo(lines: &[&str], mut i: usize, data: &mut OrbitalData) -> Result<usize, MoldenError> {
     let n_basis = data.layout.n_basis;
-
-    let mut symmetry = String::new();
-    let mut energy = 0.0f64;
-    let mut occupation = 0.0f64;
-    let mut spin = Spin::Alpha;
-    let mut coefficients: Vec<f64> = Vec::new();
-    let mut in_orbital = false;
-
-    // Push whatever orbital has been accumulated so far.
-    macro_rules! flush {
-        () => {
-            if in_orbital {
-                let orbital = MolecularOrbital {
-                    symmetry: std::mem::take(&mut symmetry),
-                    energy,
-                    occupation,
-                    coefficients: std::mem::replace(&mut coefficients, vec![0.0; n_basis]),
-                };
-                match spin {
-                    Spin::Alpha => data.alpha.push(orbital),
-                    Spin::Beta => data.beta.push(orbital),
-                }
-            }
-        };
-    }
+    let mut record: Option<MoRecord> = None;
 
     while i < lines.len() {
         if section_name(lines[i]).is_some() {
@@ -366,60 +484,93 @@ fn parse_mo(lines: &[&str], mut i: usize, data: &mut OrbitalData) -> Result<usiz
 
         let lower = line.to_ascii_lowercase();
         if let Some(rest) = keyword_value(&lower, line, "sym=") {
-            flush!();
-            in_orbital = true;
-            coefficients = vec![0.0; n_basis];
-            symmetry = rest.trim().to_string();
-            energy = 0.0;
-            occupation = 0.0;
-            spin = Spin::Alpha;
-        } else if let Some(rest) = keyword_value(&lower, line, "ene=") {
-            // Some producers omit Sym=, so Ene= can also open an orbital.
-            if !in_orbital {
-                in_orbital = true;
-                coefficients = vec![0.0; n_basis];
-                symmetry.clear();
-                occupation = 0.0;
-                spin = Spin::Alpha;
+            flush_mo_record(&mut record, data)?;
+            if rest.trim().is_empty() {
+                return Err(err(i + 1, "an MO symmetry label cannot be empty"));
             }
-            energy = parse_real(rest.trim())
-                .ok_or_else(|| err(i + 1, format!("bad orbital energy {:?}", rest.trim())))?;
+            let mut new_record = MoRecord::new(n_basis, i + 1);
+            new_record.symmetry = rest.trim().to_string();
+            record = Some(new_record);
+        } else if let Some(rest) = keyword_value(&lower, line, "ene=") {
+            // Some producers omit Sym=, so a fresh Ene= after a complete
+            // record opens the next orbital instead of overwriting its energy.
+            if record.as_ref().is_some_and(|record| record.seen_energy) {
+                flush_mo_record(&mut record, data)?;
+            }
+            let energy = parse_real(rest.trim()).ok_or_else(|| {
+                err(i + 1, format!("bad orbital energy {:?}", rest.trim()))
+            })?;
+            let current = record.get_or_insert_with(|| MoRecord::new(n_basis, i + 1));
+            current.energy = energy;
+            current.seen_energy = true;
         } else if let Some(rest) = keyword_value(&lower, line, "spin=") {
-            spin = if rest.trim().eq_ignore_ascii_case("beta") {
-                Spin::Beta
-            } else {
-                Spin::Alpha
+            let spin = match rest.trim().to_ascii_lowercase().as_str() {
+                "alpha" => Spin::Alpha,
+                "beta" => Spin::Beta,
+                _ => {
+                    return Err(err(
+                        i + 1,
+                        format!("bad MO spin {:?}; expected Alpha or Beta", rest.trim()),
+                    ))
+                }
             };
+            let current = record.get_or_insert_with(|| MoRecord::new(n_basis, i + 1));
+            if current.seen_spin {
+                return Err(err(i + 1, "duplicate Spin= metadata in one MO record"));
+            }
+            current.spin = spin;
+            current.seen_spin = true;
         } else if let Some(rest) = keyword_value(&lower, line, "occup=") {
-            occupation = parse_real(rest.trim())
-                .ok_or_else(|| err(i + 1, format!("bad occupation {:?}", rest.trim())))?;
+            let occupation = parse_real(rest.trim()).ok_or_else(|| {
+                err(i + 1, format!("bad occupation {:?}", rest.trim()))
+            })?;
+            let current = record.get_or_insert_with(|| MoRecord::new(n_basis, i + 1));
+            if current.seen_occupation {
+                return Err(err(
+                    i + 1,
+                    "duplicate Occup= metadata in one MO record",
+                ));
+            }
+            current.occupation = occupation;
+            current.seen_occupation = true;
         } else {
             // "<basis index> <coefficient>"
             let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 2 {
-                if let (Ok(index), Some(value)) = (parts[0].parse::<usize>(), parse_real(parts[1]))
-                {
-                    if index == 0 || index > n_basis {
-                        return Err(err(
-                            i + 1,
-                            format!(
-                                "MO coefficient index {index} is outside the basis \
-                                 (1..={n_basis}); the [GTO] section and the [MO] section disagree"
-                            ),
-                        ));
-                    }
-                    if !in_orbital {
-                        in_orbital = true;
-                        coefficients = vec![0.0; n_basis];
-                    }
-                    coefficients[index - 1] = value;
-                }
+            if parts.len() != 2 {
+                return Err(err(
+                    i + 1,
+                    format!("malformed MO coefficient row: {line:?}"),
+                ));
             }
+            let index = parts[0].parse::<usize>().map_err(|_| {
+                err(i + 1, format!("bad MO coefficient index {:?}", parts[0]))
+            })?;
+            let value = parse_real(parts[1]).ok_or_else(|| {
+                err(i + 1, format!("bad MO coefficient {:?}", parts[1]))
+            })?;
+            if index == 0 || index > n_basis {
+                return Err(err(
+                    i + 1,
+                    format!(
+                        "MO coefficient index {index} is outside the basis \
+                         (1..={n_basis}); the [GTO] section and the [MO] section disagree"
+                    ),
+                ));
+            }
+            let current = record.get_or_insert_with(|| MoRecord::new(n_basis, i + 1));
+            if current.seen[index - 1] {
+                return Err(err(
+                    i + 1,
+                    format!("duplicate MO coefficient index {index} in one record"),
+                ));
+            }
+            current.coefficients[index - 1] = value;
+            current.seen[index - 1] = true;
         }
         i += 1;
     }
 
-    flush!();
+    flush_mo_record(&mut record, data)?;
     Ok(i)
 }
 
@@ -435,7 +586,13 @@ fn validate(data: &OrbitalData) -> Result<(), MoldenError> {
     if data.atoms.is_empty() {
         return Err(err(0, "no [Atoms] section found"));
     }
-    for shell in &data.shells {
+    if data.positions.len() != data.atoms.len() {
+        return Err(err(0, "[Atoms] symbols and coordinates have different lengths"));
+    }
+    if data.positions.iter().any(|position| !position.is_finite()) {
+        return Err(err(0, "[Atoms] contains a non-finite coordinate"));
+    }
+    for (shell_index, shell) in data.shells.iter().enumerate() {
         if shell.center >= data.atoms.len() {
             return Err(err(
                 0,
@@ -446,12 +603,48 @@ fn validate(data: &OrbitalData) -> Result<(), MoldenError> {
                 ),
             ));
         }
+        if shell.exponents.is_empty()
+            || shell.raw_coefficients.len() != shell.exponents.len()
+            || shell.coefficients.len() != shell.exponents.len()
+        {
+            return Err(err(
+                0,
+                format!("[GTO] shell {} has inconsistent primitive arrays", shell_index + 1),
+            ));
+        }
+        if shell
+            .exponents
+            .iter()
+            .any(|value| !value.is_finite() || *value <= 0.0)
+        {
+            return Err(err(
+                0,
+                format!("[GTO] shell {} has an invalid exponent", shell_index + 1),
+            ));
+        }
+        if shell
+            .raw_coefficients
+            .iter()
+            .chain(&shell.coefficients)
+            .any(|value| !value.is_finite())
+        {
+            return Err(err(
+                0,
+                format!("[GTO] shell {} has a non-finite coefficient", shell_index + 1),
+            ));
+        }
+        if shell.coefficients.iter().all(|value| *value == 0.0) {
+            return Err(err(
+                0,
+                format!("[GTO] shell {} has zero normalized coefficients", shell_index + 1),
+            ));
+        }
     }
     if data.alpha.is_empty() && data.beta.is_empty() {
         return Err(err(0, "[MO] section contained no orbitals"));
     }
     // The structural check that catches a 5D-versus-6D misread: every orbital
-    // must carry exactly one coefficient per basis function.
+    // must carry exactly one finite coefficient per basis function.
     for (set, label) in [(&data.alpha, "alpha"), (&data.beta, "beta")] {
         for (k, orbital) in set.iter().enumerate() {
             if orbital.coefficients.len() != data.layout.n_basis {
@@ -464,6 +657,18 @@ fn validate(data: &OrbitalData) -> Result<(), MoldenError> {
                         orbital.coefficients.len(),
                         data.layout.n_basis
                     ),
+                ));
+            }
+            if !orbital.energy.is_finite() || !orbital.occupation.is_finite() {
+                return Err(err(
+                    0,
+                    format!("{label} orbital {} has non-finite metadata", k + 1),
+                ));
+            }
+            if orbital.coefficients.iter().any(|value| !value.is_finite()) {
+                return Err(err(
+                    0,
+                    format!("{label} orbital {} has a non-finite coefficient", k + 1),
                 ));
             }
         }
@@ -618,6 +823,141 @@ s   1 1.0
         let fortran = H2_CLOSED.replace("1.2000000000    1.0000000000", "1.2D+00    1.0D+00");
         let data = parse_molden(&fortran).expect("D exponents are valid Fortran reals");
         assert_eq!(data.shells.len(), 2);
+    }
+
+    #[test]
+    fn the_gto_scale_is_applied_before_normalization_and_convention_checks() {
+        let scaled = H2_CLOSED.replacen("s   1 1.0", "s   1 2.0", 1);
+        let data = parse_molden(&scaled).expect("a nonzero shell scale is valid");
+        assert_eq!(data.shells[0].raw_coefficients, vec![2.0]);
+        assert_eq!(data.shells[1].raw_coefficients, vec![1.0]);
+        assert!(data.shells[0].coefficients[0].is_finite());
+    }
+
+    #[test]
+    fn malformed_or_singular_gto_sections_are_rejected() {
+        let cases = [
+            ("missing scale", H2_CLOSED.replacen("s   1 1.0", "s   1", 1)),
+            ("zero scale", H2_CLOSED.replacen("s   1 1.0", "s   1 0.0", 1)),
+            ("bad atom header", H2_CLOSED.replacen("  1 0\ns", "  1 1\ns", 1)),
+            (
+                "negative exponent",
+                H2_CLOSED.replacen("1.2000000000    1.0000000000", "-1.2 1.0", 1),
+            ),
+            (
+                "zero normalization norm",
+                H2_CLOSED.replacen("1.2000000000    1.0000000000", "1.2 0.0", 1),
+            ),
+        ];
+        for (label, text) in cases {
+            assert!(parse_molden(&text).is_err(), "accepted {label}");
+        }
+    }
+
+    #[test]
+    fn non_finite_molden_numbers_are_rejected() {
+        let cases = [
+            (
+                "coordinate",
+                H2_CLOSED.replacen("0.000000    0.000000   -0.700000", "NaN 0  -0.700000", 1),
+            ),
+            (
+                "exponent",
+                H2_CLOSED.replacen("1.2000000000    1.0000000000", "inf 1.0", 1),
+            ),
+            (
+                "orbital energy",
+                H2_CLOSED.replacen("Ene= -0.5950000000", "Ene= NaN", 1),
+            ),
+            (
+                "MO coefficient",
+                H2_CLOSED.replacen("   1    0.5483000000", "   1    NaN", 1),
+            ),
+        ];
+        for (label, text) in cases {
+            assert!(parse_molden(&text).is_err(), "accepted non-finite {label}");
+        }
+    }
+
+    #[test]
+    fn a_missing_mo_coefficient_is_not_silently_filled_with_zero() {
+        let bad = H2_CLOSED.replacen("   2    0.5483000000\n", "", 1);
+        let error = parse_molden(&bad).expect_err("an incomplete orbital must fail");
+        assert!(error.message.contains("missing coefficient 2"), "{error}");
+    }
+
+    #[test]
+    fn missing_standard_mo_metadata_is_rejected() {
+        let cases = [
+            (" Ene= -0.5950000000\n", "missing Ene="),
+            (" Spin= Alpha\n", "missing Spin="),
+            (" Occup= 2.000000\n", "missing Occup="),
+        ];
+        for (row, expected) in cases {
+            let bad = H2_CLOSED.replacen(row, "", 1);
+            assert_ne!(bad, H2_CLOSED, "test row was not removed: {row:?}");
+            let error = parse_molden(&bad).expect_err("incomplete metadata must fail");
+            assert!(error.message.contains(expected), "{error}");
+        }
+    }
+
+    #[test]
+    fn duplicate_and_malformed_mo_coefficients_are_rejected() {
+        let duplicate = H2_CLOSED.replacen(
+            "   2    0.5483000000",
+            "   1    0.5483000000",
+            1,
+        );
+        let error = parse_molden(&duplicate).expect_err("a duplicate index must fail");
+        assert!(error.message.contains("duplicate MO coefficient"), "{error}");
+
+        let malformed = H2_CLOSED.replacen(
+            "   2    0.5483000000",
+            "   2    not-a-number",
+            1,
+        );
+        let error = parse_molden(&malformed).expect_err("a malformed value must fail");
+        assert!(error.message.contains("bad MO coefficient"), "{error}");
+    }
+
+    #[test]
+    fn an_explicit_zero_coefficient_is_complete_data() {
+        let zero = H2_CLOSED.replacen("   1    0.5483000000", "   1    0.0", 1);
+        let data = parse_molden(&zero).expect("zero is a finite, present coefficient");
+        assert_eq!(data.alpha[0].coefficients[0], 0.0);
+        assert_eq!(data.alpha[0].coefficients[1], 0.5483);
+    }
+
+    #[test]
+    fn consecutive_energy_records_do_not_require_symmetry_labels() {
+        let without_symmetry = H2_CLOSED
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("Sym="))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let data = parse_molden(&without_symmetry).expect("Ene= can open each record");
+        assert_eq!(data.alpha.len(), 2);
+        assert_eq!(data.alpha[0].energy, -0.595);
+        assert_eq!(data.alpha[1].energy, 0.189);
+    }
+
+    #[test]
+    fn duplicate_spin_and_occupation_metadata_are_rejected() {
+        let spin = H2_CLOSED.replacen(
+            " Spin= Alpha\n",
+            " Spin= Alpha\n Spin= Beta\n",
+            1,
+        );
+        let error = parse_molden(&spin).expect_err("duplicate Spin= must fail");
+        assert!(error.message.contains("duplicate Spin="), "{error}");
+
+        let occupation = H2_CLOSED.replacen(
+            " Occup= 2.000000\n",
+            " Occup= 2.000000\n Occup= 1.000000\n",
+            1,
+        );
+        let error = parse_molden(&occupation).expect_err("duplicate Occup= must fail");
+        assert!(error.message.contains("duplicate Occup="), "{error}");
     }
 }
 
