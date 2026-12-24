@@ -687,6 +687,31 @@ mod tests {
         assert!((nonlinear.urot - 1.5 * rt).abs() < 1.0e-14);
         assert!((nonlinear.cvrot - 1.5 * RGAS_AU).abs() < 1.0e-14);
     }
+
+    #[test]
+    fn nearly_linear_nonlinear_thermochemistry_keeps_three_rotational_dof() {
+        let xyz = [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0e-5, 0.0]];
+        let brot = get_brot(&xyz, &[1.0; 3]).unwrap();
+        let temp = 298.15;
+        let thermo = eval_thermo(
+            &[],
+            &brot,
+            3.0,
+            1.0,
+            temp,
+            101_325.0,
+            100.0,
+            1.0,
+        );
+        let rt = RGAS_AU * temp;
+        assert!(
+            (thermo.urot - 1.5 * rt).abs() < 1.0e-14,
+            "nonlinear Urot was {} Eh, expected {} Eh from {brot:?}",
+            thermo.urot,
+            1.5 * rt
+        );
+        assert!((thermo.cvrot - 1.5 * RGAS_AU).abs() < 1.0e-14);
+    }
 }
 
 #[cfg(test)]

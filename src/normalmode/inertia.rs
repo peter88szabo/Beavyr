@@ -92,6 +92,9 @@ pub fn get_brot(xyz: &[[f64; 3]], mass: &[f64]) -> Result<[f64; 3], String> {
     let scale = tensor
         .iter()
         .fold(0.0_f64, |largest, value| largest.max(value.abs()));
+    if !scale.is_finite() {
+        return Err("The inertia tensor contains a non-finite principal scale.".into());
+    }
     if scale == 0.0 {
         return Ok([0.0; 3]);
     }
@@ -103,23 +106,23 @@ pub fn get_brot(xyz: &[[f64; 3]], mass: &[f64]) -> Result<[f64; 3], String> {
         .eigh(&tensor)
         .map_err(|error| format!("Could not diagonalise the inertia tensor: {error}"))?;
 
-    // eigh returns ascending eigenvalues. The normalised solver tolerance is
-    // 1e-10, so values at that scale cannot be distinguished from a genuinely
-    // zero principal moment. A significantly negative value is not roundoff
-    // and must not be silently turned into a rotational constant.
-    const ZERO_TOL: f64 = 1.0e-10;
+    // Centre-of-mass and tensor sums accumulate O(n * eps) roundoff. Use a
+    // dimensioned numerical-rank bound, with a safety factor for the 3x3
+    // similarity rotations. Jacobi's off-diagonal convergence tolerance is
+    // not a linearity threshold and must not erase a resolved small moment.
+    let zero_tol = 16.0 * 3.0 * xyz.len() as f64 * f64::EPSILON;
     let mut brot = [0.0; 3];
     for axis in 0..3 {
         let normalised = eigenvalues[axis];
         if !normalised.is_finite() {
             return Err("The inertia eigensolver returned a non-finite eigenvalue.".into());
         }
-        if normalised < -ZERO_TOL {
+        if normalised < -zero_tol {
             return Err(format!(
                 "The inertia tensor has a negative principal moment ({normalised:.3e} after scaling)."
             ));
         }
-        if normalised > ZERO_TOL {
+        if normalised > zero_tol {
             let moment = normalised * scale;
             brot[axis] = TOCM1 / moment;
             if !brot[axis].is_finite() {
@@ -250,6 +253,49 @@ mod tests {
 
         let atomic = get_brot(&[[3.0, -8.0, 2.0]], &[12.011]).unwrap();
         assert_eq!(atomic, [0.0; 3]);
+    }
+
+    #[test]
+    fn nearly_linear_but_nonlinear_structure_keeps_its_small_principal_moment() {
+        // This tensor is already diagonal, so the small moment is not an
+        // eigensolver artifact: Ixx = 6.666...e-11 amu angstrom^2.
+        let xyz = [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0e-5, 0.0]];
+        let mass = [1.0; 3];
+        let tensor = inertia_tensor(&xyz, &mass).unwrap();
+        assert!(tensor[(0, 0)] > 0.0);
+
+        let brot = get_brot(&xyz, &mass).unwrap();
+        assert!(
+            brot.iter().all(|value| value.is_finite() && *value > 0.0),
+            "a non-collinear structure must not lose a rotational axis: {brot:?}"
+        );
+        let expected = TOCM1 / tensor[(0, 0)];
+        assert_close(brot[0], expected, expected * 1.0e-8, "small-moment constant");
+    }
+
+    #[test]
+    fn an_exactly_linear_structure_remains_linear_after_rotation() {
+        let xyz = [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0]];
+        let rotation = [
+            [0.36, 0.48, -0.8],
+            [-0.8, 0.6, 0.0],
+            [0.48, 0.64, 0.6],
+        ];
+        let rotated: Vec<[f64; 3]> = xyz
+            .iter()
+            .map(|point| {
+                let mut out = [0.0; 3];
+                for row in 0..3 {
+                    out[row] = (0..3)
+                        .map(|col| rotation[row][col] * point[col])
+                        .sum();
+                }
+                out
+            })
+            .collect();
+        let brot = get_brot(&rotated, &[1.0; 3]).unwrap();
+        assert_eq!(brot[0], 0.0, "roundoff must not create a third rotor: {brot:?}");
+        assert!(brot[1] > 0.0 && brot[2] > 0.0);
     }
 
     #[test]
