@@ -46,19 +46,19 @@ Build or import molecules; edit atoms, fragments, coordinates, and hydrogens. *C
 
 Add or replace atoms, attach fragments, edit internal coordinates, add missing hydrogens, and clean up structures with DREIDING.
 
-![Molecule Editor with atoms, fragments, and geometry controls](Images/Molecule_Builder.png)
+<img src="Images/Molecule_Builder.png" alt="Molecule Editor with atoms, fragments, and geometry controls" width="100%">
 
 ### Coordination complexes
 
 Build common coordination geometries, chelates, sandwich complexes, and crown ethers with editable sites and ligands.
 
-![Molecule Editor building a coordination complex](Images/Molecule_Builder_Coordination.png)
+<img src="Images/Molecule_Builder_Coordination.png" alt="Molecule Editor building a coordination complex" width="100%">
 
 ### Peptides and proteins
 
 Build sequences and edit residues, caps, disulfides, and rotamers.
 
-![Peptide Builder with sequence and residue controls](Images/Molecule_Builder_Peptide.png)
+<img src="Images/Molecule_Builder_Peptide.png" alt="Peptide Builder with sequence and residue controls" width="100%">
 
 ## Quantum Chemistry
 
@@ -79,47 +79,52 @@ Build sequences and edit residues, caps, disulfides, and rotamers.
 
 *The selector shows the exact methods, functionals, and basis sets for each engine; unsupported job combinations are disabled. External engines are configured separately.*
 
-![Quantum Chemistry](Images/Quantum_Chem_panel.png)
+<img src="Images/Quantum_Chem_panel.png" alt="Quantum Chemistry" width="100%">
 
 ## Post-processing
 
-Normal-mode animation · IR spectra · Thermochemistry · UV-Vis · Vibronic absorption/fluorescence/Raman · ORCA output diagnostics.
+Normal-mode animation · IR spectra · Thermochemistry · Vibronic absorption/fluorescence/Raman · ORCA output diagnostics.
 
-![Frequency and thermochemistry](Images/Quantum_Chem_panel_and_Freq_analysis.png)
+<img src="Images/Quantum_Chem_panel_and_Freq_analysis.png" alt="Frequency and thermochemistry" width="100%">
 
-![UV-Vis spectrum](Images/UV-Vis_spectrum.png)
+<a name="uv-vis"></a>
+## UV-Vis Spectra
+
+Excited-state energies and oscillator strengths · Absorption spectra · Orbital contributions and matching Molden surfaces.
+
+<img src="Images/UV-Vis_spectrum.png" alt="UV-Vis spectrum" width="100%">
 
 ## Conformer Search
 
 DREIDING/xTB conformer and ring-pucker search, energy and population ranking, xTB re-ranking, and XYZ trajectory export.
 
-![Conformer Search](Images/Conformer_Search.png)
+<img src="Images/Conformer_Search.png" alt="Conformer Search" width="100%">
 
 ## TS Initial Guess
 
 RDA and Poor Man's NEB reaction-path guesses from reactant/product endpoints. **Confirm every guess with TS optimization and frequencies.**
 
-![TS Generation](Images/TS_intial_guess_genration.png)
+<img src="Images/TS_intial_guess_genration.png" alt="TS Generation" width="100%">
 
 ## Surface Tools
 
 Molden orbitals, electron/spin density, trajectory wavefunctions, atomic polarizability, and Fukui/reactivity surfaces.
 
-![Orbital surfaces](Images/Surface_tool_orbitals.png)
+<img src="Images/Surface_tool_orbitals.png" alt="Orbital surfaces" width="100%">
 
-![Reactivity and polarizability](Images/Surface_tool_reactivity_index.png)
+<img src="Images/Surface_tool_reactivity_index.png" alt="Reactivity and polarizability" width="100%">
 
 ## PES Sampling
 
 Unimolecular, bimolecular, and reaction-path XYZ datasets from normal modes, with thermal/TS/rotor sampling, overlap filters, and diverse subsets. **Geometries only—not PES energies or MD.**
 
-![PES Sampling](Images/PES_sampling_for_MachineLearning_PES.png)
+<img src="Images/PES_sampling_for_MachineLearning_PES.png" alt="PES Sampling" width="100%">
 
 ## Trajectories & Measurements
 
 Playback, overlays, energy/RMSD plots, structure comparison, dataset filtering, and distance/angle/dihedral measurements. Save projects and fragments; export images, data, and animations.
 
-![Measurements](Images/Measurment.png)
+<img src="Images/Measurment.png" alt="Measurements" width="100%">
 
 ---
 
