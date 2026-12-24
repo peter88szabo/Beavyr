@@ -188,8 +188,8 @@ pub fn method_keyword<'a>(method: QcMethod, functional: &'a str) -> &'a str {
         | QcMethod::Gfn2
         | QcMethod::GfnFf
         | QcMethod::Tasi
-        | QcMethod::Semiempirical => "HF",
-        QcMethod::So3lr => "SO3LR", // Never substitute HF for an incompatible selection.
+        | QcMethod::Semiempirical
+        | QcMethod::So3lr => "BEAVYR_UNSUPPORTED_METHOD",
     }
 }
 
@@ -1289,6 +1289,9 @@ mod tests {
         // DFT travels as its functional, in ORCA's own spelling.
         assert_eq!(method_keyword(QcMethod::Dft, "M062X"), "M062X");
         assert_eq!(method_keyword(QcMethod::Dft, "r2SCAN-3c"), "r2SCAN-3c");
+        for unsupported in [QcMethod::Gfn1, QcMethod::Gfn2, QcMethod::Tasi, QcMethod::Semiempirical, QcMethod::So3lr] {
+            assert_eq!(method_keyword(unsupported, "B3LYP"), "BEAVYR_UNSUPPORTED_METHOD");
+        }
     }
 
     /// A whole correlated input, end to end.

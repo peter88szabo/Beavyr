@@ -30,11 +30,37 @@ impl QcPanelState {
     /// scaffolding as "the input" would invite editing something that is not a
     /// thing Sparrow has.
 
-    /// Scans generate one or more inputs from their own settings.
-    pub fn has_input_file(&self) -> bool {
-        !matches!(self.job, JobType::Scan | JobType::Mecp) && !crate::qchem_interfaces::job::search::local(self.program, self.job, &self.config.search) && matches!(
+    /// Whether this program has a native input format a user can edit.
+    /// This is independent of the selected job, so a stale advanced-mode
+    /// draft can be explained and cleared after switching to a multi-input job.
+    pub fn accepts_input_file(&self) -> bool {
+        matches!(
             self.program,
-            QcProgram::Mrcc | QcProgram::Orca | QcProgram::Psi4 | QcProgram::Psi4Py | QcProgram::PySCF | QcProgram::So3lr
+            QcProgram::Mrcc
+                | QcProgram::Orca
+                | QcProgram::Psi4
+                | QcProgram::Psi4Py
+                | QcProgram::PySCF
+                | QcProgram::So3lr
+        )
+    }
+
+    /// Whether the current job can use one hand-written input unchanged.
+    /// Scans, MECP and local searches generate different coordinates for every
+    /// evaluation; replaying one fixed input would calculate the wrong geometry.
+    pub fn has_input_file(&self) -> bool {
+        self.accepts_input_file()
+            && !matches!(self.job, JobType::Scan | JobType::Mecp)
+            && !crate::qchem_interfaces::job::search::local(
+                self.program,
+                self.job,
+                &self.config.search,
+            )
+    }
+
+    pub fn custom_input_problem(&self) -> Option<&'static str> {
+        (self.advanced && self.accepts_input_file() && !self.has_input_file()).then_some(
+            "Custom input cannot be replayed for a scan, MECP, local search, or other multi-geometry job. Choose Use settings to generate every input from the controls.",
         )
     }
 

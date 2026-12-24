@@ -204,6 +204,7 @@ fn ui(
                         let engine=if state.engine<2{
                             job::Engine::Xtb{binary:resolve_program_executable(QcProgram::Xtb,&state.path)?,gfn:if state.engine==0{2}else{1},charge:state.charge,multiplicity:state.multiplicity,cores:state.cores}
                         }else{
+                            job::ensure_generated_inputs(&qc)?;
                             if !matches!(qc.program,QcProgram::Orca|QcProgram::PySCF|QcProgram::Psi4|QcProgram::Psi4Py){return Err("This route supports ORCA, PySCF and Psi4. Select one in Quantum Chemistry, or choose GFN2-xTB here.".into());}
                             let path=paths.paths.iter().find(|(p,_)|*p==qc.program).map(|(_,s)|s.as_str()).unwrap_or("");
                             let binary=if qc.program.needs_binary_path(){resolve_program_executable(qc.program,path)?}else{PathBuf::new()};

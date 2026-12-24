@@ -133,6 +133,30 @@ fn project_restore_reconciles_method_and_backend_selector() {
 }
 
 #[test]
+fn project_restore_rejects_dft_with_an_hf_functional() {
+    let mut world = world();
+    world.insert_resource(Molecule {
+        atoms: vec!["H".into()],
+        pos: vec![Vec3::ZERO],
+        bonds: vec![],
+        hydrogen_bonds: vec![],
+        topology: None,
+    });
+    {
+        let mut panel = world.resource_mut::<QcPanelState>();
+        panel.program = crate::qchem_interfaces::program::QcProgram::PySCF;
+        panel.method = Some(crate::qchem_interfaces::job::QcMethod::Dft);
+        panel.config.functional = "hf".into();
+    }
+    let saved = Snapshot::capture(&world, Workspace::capture(&egui::Context::default())).unwrap();
+    let loaded: Snapshot = ron::from_str(&ron::ser::to_string(&saved).unwrap()).unwrap();
+    match loaded.validate() {
+        Err(error) => assert!(error.to_string().contains("density functional"), "{error}"),
+        Ok(_) => panic!("a restored DFT/HF mismatch must not be accepted"),
+    }
+}
+
+#[test]
 fn frequency_data_survives_without_source_files() {
     let mut world = world();
     let mut panel = XtbFreqPanelState::default();

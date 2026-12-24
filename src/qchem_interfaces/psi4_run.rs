@@ -138,8 +138,8 @@ pub fn method_name<'a>(method: QcMethod, functional: &'a str) -> &'a str {
         | QcMethod::Gfn2
         | QcMethod::GfnFf
         | QcMethod::Tasi
-        | QcMethod::Semiempirical => "scf",
-        QcMethod::So3lr => "so3lr",
+        | QcMethod::Semiempirical
+        | QcMethod::So3lr => "BEAVYR_UNSUPPORTED_METHOD",
     }
 }
 
@@ -689,6 +689,13 @@ mod tests {
         assert!(gradient.iter().all(|v| v.is_finite()));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unsupported_methods_never_fall_back_to_scf() {
+        for unsupported in [QcMethod::Gfn1, QcMethod::Gfn2, QcMethod::Tasi, QcMethod::Semiempirical, QcMethod::So3lr] {
+            assert_eq!(method_name(unsupported, "b3lyp"), "BEAVYR_UNSUPPORTED_METHOD");
+        }
     }
 
     #[test]

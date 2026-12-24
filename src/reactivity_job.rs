@@ -21,6 +21,7 @@ pub fn engine(
     use crate::qchem_interfaces::{
         job::QcMethod, program::QcProgram, xtb_optimize::resolve_program_executable,
     };
+    crate::trajectory_wavefunctions::job::ensure_generated_inputs(qc)?;
     let path = paths
         .paths
         .iter()

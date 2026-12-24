@@ -235,3 +235,19 @@ fn real_orca_finite_difference() {
     let density = field(f, Descriptor::Dual, 0.3).unwrap();
     assert!(density.max_abs() > 0.0001);
 }
+
+#[test]
+fn trajectory_engine_rejects_instead_of_discarding_custom_input() {
+    let mut panel = crate::qchem_panel::QcPanelState::default();
+    panel.advanced = true;
+    panel.advanced_text = "hand-written sentinel".into();
+    let paths = crate::qchem_interfaces::xtb_optimize::XtbPanelState::default();
+    match super::job::engine(&panel, &paths, 0, 1, 1) {
+        Err(error) => {
+            assert!(error.contains("trajectory wavefunction"), "{error}");
+            assert!(error.contains("Use settings"), "{error}");
+        }
+        Ok(_) => panic!("custom input must not be silently replaced for every trajectory frame"),
+    }
+    assert_eq!(panel.advanced_text, "hand-written sentinel");
+}

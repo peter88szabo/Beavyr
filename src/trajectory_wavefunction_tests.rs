@@ -193,3 +193,20 @@ fn resume_retries_failed_frame_without_recomputing_or_overwriting_completed_fram
     assert!(root.0.join("frame-000002").is_dir());assert!(root.0.join("frame-000002-retry-1/wavefunction.molden").is_file());
     assert!(!root.0.join("frame-000001-retry-1").exists());
 }
+
+#[test]
+fn advanced_qc_input_is_rejected_before_trajectory_planning() {
+    let mut qc = crate::qchem_panel::QcPanelState::default();
+    qc.advanced = true;
+    qc.advanced_text = "hand-written sentinel".into();
+    let error = ensure_generated_inputs(&qc)
+        .err()
+        .expect("the trajectory planner must not discard an active draft");
+    assert!(error.contains("trajectory wavefunction"), "{error}");
+    assert!(error.contains("Use settings"), "{error}");
+    assert_eq!(qc.advanced_text, "hand-written sentinel");
+
+    qc.advanced = false;
+    assert!(ensure_generated_inputs(&qc).is_ok());
+    assert_eq!(qc.advanced_text, "hand-written sentinel");
+}

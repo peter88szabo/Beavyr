@@ -317,6 +317,17 @@ impl Snapshot {
             );
         }
         self.saved_views.validate().map_err(anyhow::Error::msg)?;
+        if let Some(problem) = self.calculation.custom_input_problem() {
+            bail!("{problem}");
+        }
+        if !(self.calculation.has_input_file() && self.calculation.advanced) {
+            crate::qchem_interfaces::method::validate_method_selection(
+                self.calculation.program,
+                self.calculation.method,
+                &self.calculation.config,
+            )
+            .map_err(anyhow::Error::msg)?;
+        }
         validate_geometry(&self.atoms, &self.positions)?;
         self.measurements.validate_for_project(self.atoms.len()).map_err(anyhow::Error::msg)?;
         if self.topology.as_ref().is_some_and(|t| !t.valid_for(&self.atoms)) { bail!("Invalid saved residue topology"); }

@@ -109,6 +109,7 @@ pub(super) fn run(
     let binary = absolute_binary.as_deref().unwrap_or(binary);
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     crate::qchem_interfaces::method::synchronize_method(program, &mut config, method);
+    crate::qchem_interfaces::method::validate_method_selection(program, method, &config)?;
     let behemoth_native = program == QcProgram::Behemoth && config.scan.driver == Driver::Behemoth;
     let native = program == QcProgram::Orca && config.scan.driver == Driver::Orca;
     let mut report = ScanReport {

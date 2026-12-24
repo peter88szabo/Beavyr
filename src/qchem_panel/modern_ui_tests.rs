@@ -479,3 +479,41 @@ fn mecp_is_selectable_and_orca_driver_is_choosable() {
     assert_eq!(f.panel.config.mecp.driver, crate::qchem_interfaces::job::mecp::Driver::Orca);
     assert!(!f.panel.has_input_file());
 }
+
+#[test]
+fn dft_functional_choices_exclude_hf_and_invalid_state_is_explained() {
+    for (program, hf_keyword) in [
+        (QcProgram::Orca, "HF"),
+        (QcProgram::PySCF, "hf"),
+        (QcProgram::Psi4, "scf"),
+        (QcProgram::Psi4Py, "scf"),
+    ] {
+        let dft = functional_choices(program, Some(QcMethod::Dft));
+        assert!(!dft.iter().any(|choice| choice.keyword == hf_keyword), "{program:?}");
+        let hf = functional_choices(program, Some(QcMethod::Hf));
+        assert!(hf.iter().any(|choice| choice.keyword == hf_keyword), "{program:?}");
+    }
+
+    let mut fixture = Fixture::new();
+    fixture.panel.set_program(QcProgram::PySCF);
+    fixture.panel.method = Some(QcMethod::Dft);
+    fixture.panel.config.functional = "hf".into();
+    let reason = job_problem(&fixture.panel, JobType::SinglePoint).unwrap();
+    assert!(reason.contains("density functional"), "{reason}");
+}
+
+#[test]
+fn custom_mode_is_not_silently_dropped_when_scan_is_selected() {
+    let mut fixture = Fixture::new();
+    fixture.panel.set_program(QcProgram::Orca);
+    fixture.panel.advanced = true;
+    fixture.panel.advanced_text = "manual sentinel".into();
+    fixture.panel.job = JobType::Scan;
+    let reason = job_problem(&fixture.panel, JobType::Scan).unwrap();
+    assert!(reason.contains("Custom input"), "{reason}");
+    assert_eq!(fixture.panel.advanced_text, "manual sentinel");
+    assert!(
+        job_problem(&fixture.panel, JobType::SinglePoint).is_none(),
+        "the warning must not trap the user by disabling every alternative job"
+    );
+}

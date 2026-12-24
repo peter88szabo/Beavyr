@@ -74,6 +74,20 @@ impl Engine {
         }
     }
 }
+
+/// Trajectory frames need newly generated coordinates for every evaluation.
+/// Replaying one advanced-input draft would either calculate the wrong frame
+/// or silently replace the user's text, so both planning routes reject it.
+pub fn ensure_generated_inputs(qc: &crate::qchem_panel::QcPanelState) -> Result<(), String> {
+    if qc.advanced && qc.accepts_input_file() {
+        return Err(
+            "Custom input cannot be used for a trajectory wavefunction workflow because every frame needs newly generated coordinates. Choose Use settings in Quantum Chemistry first."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Frame {
     pub source_index: usize,

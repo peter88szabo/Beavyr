@@ -221,7 +221,7 @@ fn start_run(
                 panel.config.clone(),
                 panel.excited,
                 panel.wavefunction,
-                (panel.has_input_file() && panel.advanced).then(|| panel.advanced_text.clone()),
+                (panel.accepts_input_file() && panel.advanced).then(|| panel.advanced_text.clone()),
             );
         }
         Err(err) => {
@@ -323,6 +323,30 @@ mod tests {
             state.set_program(program);
             assert!(!state.has_input_file(), "{program:?}");
         }
+    }
+
+    #[test]
+    fn changing_to_a_multi_input_job_preserves_and_explains_custom_mode() {
+        let mut state = panel();
+        state.set_program(QcProgram::Orca);
+        state.advanced = true;
+        state.advanced_text = "hand-written sentinel".into();
+        assert!(state.has_input_file());
+
+        for job in [JobType::Scan, JobType::Mecp] {
+            state.job = job;
+            assert!(!state.has_input_file());
+            assert!(state.custom_input_problem().is_some());
+            assert_eq!(state.advanced_text, "hand-written sentinel");
+        }
+
+        state.job = JobType::Optimize;
+        state.config.search.driver = crate::qchem_interfaces::job::search::Driver::Beavyr;
+        assert!(!state.has_input_file());
+        assert!(state.custom_input_problem().is_some());
+        state.advanced = false;
+        assert!(state.custom_input_problem().is_none());
+        assert_eq!(state.advanced_text, "hand-written sentinel");
     }
 
     /// Each program's input is offered under the name it is actually written

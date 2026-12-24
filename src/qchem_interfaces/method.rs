@@ -573,8 +573,9 @@ pub fn adopt_program_defaults(config: &mut MethodConfig, program: QcProgram) {
 /// correlated PySCF calculations need an HF reference, but that is an
 /// execution-time property of the selected method, not a new persistent DFT
 /// functional. Script generators apply that reference to a cloned config.
-/// Keeping the user's functional intact means HF -> DFT cannot accidentally
-/// turn into an «HF functional» DFT job.
+/// Keeping the user's functional intact preserves a real DFT functional across
+/// HF -> DFT. An actual HF value left in that field is rejected by
+/// [`method_selection_problem`] rather than silently executed as DFT.
 pub fn synchronize_method(
     program: QcProgram,
     config: &mut MethodConfig,
@@ -602,6 +603,52 @@ pub fn synchronize_method(
         QcProgram::Mrcc => config.mrcc.method = method,
         _ => {}
     }
+}
+
+fn is_hartree_fock_functional(program: QcProgram, functional: &str) -> bool {
+    if functional.trim().eq_ignore_ascii_case("hf") {
+        return true;
+    }
+    match program {
+        QcProgram::Orca => super::orca_method::functional(functional)
+            .is_some_and(|entry| entry.family == super::orca_method::Family::HartreeFock),
+        QcProgram::PySCF => super::pyscf_method::is_hartree_fock(functional),
+        QcProgram::Psi4 | QcProgram::Psi4Py => {
+            super::psi4_method::is_hartree_fock(functional)
+        }
+        _ => false,
+    }
+}
+
+/// Why a generated calculation must not run with this method/configuration.
+///
+/// The same check is used by the panel, project restore, direct runners and
+/// local evaluators. Hand-written input bypasses it at the dispatch boundary,
+/// because then the text itself--not these controls--selects the method.
+pub fn method_selection_problem(
+    program: QcProgram,
+    method: Option<QcMethod>,
+    config: &MethodConfig,
+) -> Option<&'static str> {
+    let Some(selected) = method else {
+        return None;
+    };
+    let supported = super::job::methods_for(program);
+    if !supported.is_empty() && !supported.contains(&selected) {
+        return Some("Choose a method supported by this code; no substitute method will be run.");
+    }
+    if selected == QcMethod::Dft && is_hartree_fock_functional(program, &config.functional) {
+        return Some("DFT requires a density functional, not HF. Choose a DFT functional or select the HF method.");
+    }
+    None
+}
+
+pub fn validate_method_selection(
+    program: QcProgram,
+    method: Option<QcMethod>,
+    config: &MethodConfig,
+) -> Result<(), String> {
+    method_selection_problem(program, method, config).map_or(Ok(()), |problem| Err(problem.into()))
 }
 
 /// Which fields apply to the current program and method.
@@ -1381,7 +1428,52 @@ mod tests {
         assert_eq!(config.mrcc.method, QcMethod::CcsdT);
 
         let before = config.clone();
-        synchronize_method(QcProgram::Orca, &mut config, Some(QcMethod::Gfn1));
+        synchronize_method(QcProgram::Orca, &mut config, Some(QcMethod::Hf));
         assert_eq!(config, before);
+    }
+
+    #[test]
+    fn generated_dispatch_rejects_unsupported_method_backend_pairs() {
+        for (program, method) in [
+            (QcProgram::Orca, QcMethod::Gfn1),
+            (QcProgram::Psi4, QcMethod::Tasi),
+            (QcProgram::Xtb, QcMethod::Hf),
+            (QcProgram::PySCF, QcMethod::RiMp2),
+        ] {
+            let problem = method_selection_problem(program, Some(method), &MethodConfig::default())
+                .expect("an unsupported pair must not fall back to another method");
+            assert!(problem.contains("supported"), "{problem}");
+        }
+        assert!(validate_method_selection(
+            QcProgram::Orca,
+            Some(QcMethod::Mp2),
+            &MethodConfig::default(),
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn dft_rejects_hartree_fock_in_every_backend_catalog() {
+        for (program, functional) in [
+            (QcProgram::Orca, "HF"),
+            (QcProgram::PySCF, "hf"),
+            (QcProgram::Psi4, "scf"),
+            (QcProgram::Psi4Py, "HF"),
+            (QcProgram::Behemoth, "hf"),
+        ] {
+            let config = MethodConfig {
+                functional: functional.into(),
+                ..Default::default()
+            };
+            let problem = method_selection_problem(program, Some(QcMethod::Dft), &config)
+                .expect("DFT plus HF must be rejected");
+            assert!(problem.contains("density functional"), "{problem}");
+            assert!(validate_method_selection(program, Some(QcMethod::Hf), &config).is_ok());
+        }
+        let config = MethodConfig {
+            functional: "b3lyp".into(),
+            ..Default::default()
+        };
+        assert!(validate_method_selection(QcProgram::PySCF, Some(QcMethod::Dft), &config).is_ok());
     }
 }

@@ -280,7 +280,19 @@ fn electronic_state_row(
 }
 
 fn job_problem(panel: &QcPanelState, job_type: JobType) -> Option<&'static str> {
+    if job_type == panel.job {
+        if let Some(problem) = panel.custom_input_problem() {
+            return Some(problem);
+        }
+    }
     if !(panel.has_input_file() && panel.advanced) {
+        if let Some(reason) = method::method_selection_problem(
+            panel.program,
+            panel.method,
+            &panel.config,
+        ) {
+            return Some(reason);
+        }
         if let Some(reason) = job::search::direct_method_problem(
             panel.program,
             panel.method,
@@ -455,11 +467,13 @@ fn picker(
     });
 }
 
-fn functional_choices(program: QcProgram) -> Vec<Choice> {
+fn functional_choices(program: QcProgram, method: Option<QcMethod>) -> Vec<Choice> {
+    let dft = method == Some(QcMethod::Dft);
     if program == QcProgram::Mrcc {return crate::qchem_interfaces::mrcc::FUNCTIONALS.iter().map(|(s,g)|Choice{label:s,keyword:s,group:g}).collect();}
     match program {
         QcProgram::Orca => orca_method::FUNCTIONALS
             .iter()
+            .filter(|entry| !dft || entry.family != orca_method::Family::HartreeFock)
             .map(|entry| Choice {
                 label: entry.label,
                 keyword: entry.keyword,
@@ -468,6 +482,7 @@ fn functional_choices(program: QcProgram) -> Vec<Choice> {
             .collect(),
         QcProgram::PySCF => pyscf_method::FUNCTIONALS
             .iter()
+            .filter(|entry| !dft || !entry.is_hartree_fock())
             .map(|entry| Choice {
                 label: entry.label,
                 keyword: entry.cli,
@@ -476,6 +491,7 @@ fn functional_choices(program: QcProgram) -> Vec<Choice> {
             .collect(),
         QcProgram::Psi4 | QcProgram::Psi4Py => psi4_method::FUNCTIONALS
             .iter()
+            .filter(|entry| !dft || !entry.is_hartree_fock())
             .map(|entry| Choice {
                 label: entry.label,
                 keyword: entry.name,
@@ -492,6 +508,7 @@ fn functional_choices(program: QcProgram) -> Vec<Choice> {
             .collect(),
         _ => method::FUNCTIONALS
             .iter()
+            .filter(|entry| !dft || !entry.cli.eq_ignore_ascii_case("hf"))
             .map(|entry| Choice {
                 label: entry.label,
                 keyword: entry.cli,
@@ -664,7 +681,7 @@ fn theory_card(
                 },
                 "modern_qc_functional",
                 &mut panel.config.functional,
-                &functional_choices(panel.program),
+                &functional_choices(panel.program, panel.method),
                 &mut state.functional_search,
                 true,
                 !running,
@@ -936,14 +953,14 @@ fn blocking_reason(panel: &QcPanelState, mol: &Molecule, code: &CodeStatus) -> O
         }
         return None;
     }
-    if !job::methods_for(panel.program).is_empty()
-        && !panel
-            .method
-            .is_some_and(|method| job::methods_for(panel.program).contains(&method))
-    {
-        return Some("Choose a method supported by this code".into());
-    }
     if !(panel.has_input_file() && panel.advanced) {
+        if !job::methods_for(panel.program).is_empty()
+            && !panel
+                .method
+                .is_some_and(|method| job::methods_for(panel.program).contains(&method))
+        {
+            return Some("Choose a method supported by this code".into());
+        }
         if let Some(method) = panel.method {
             if let Err(error) = job::correlated::validate_active_space(method, &panel.config.active_space,
                 &mol.atoms, panel.charge, panel.multiplicity) { return Some(error); }

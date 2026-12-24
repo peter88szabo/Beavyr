@@ -287,6 +287,17 @@ pub(crate) fn run_cancellable(
     );
     let config = &synchronized_config;
 
+    if hand_written.is_some()
+        && (crate::qchem_interfaces::job::search::local(program, job, &config.search)
+            || matches!(job, JobType::Scan | JobType::Mecp)
+            || (program == QcProgram::Behemoth && job == JobType::TransitionState))
+    {
+        return Err(
+            "Custom input cannot be replayed for a multi-geometry job because every evaluation needs new coordinates. Choose Use settings to generate the inputs from the controls."
+                .into(),
+        );
+    }
+
     if program == QcProgram::So3lr {
         if method != Some(QcMethod::So3lr) {
             return Err("Select an SO3LR model first.".into());
@@ -298,6 +309,9 @@ pub(crate) fn run_cancellable(
             return Err("SO3LR does not produce molecular orbitals.".into());
         }
         config.so3lr.model.validate(atoms)?;
+    }
+    if hand_written.is_none() {
+        crate::qchem_interfaces::method::validate_method_selection(program, method, config)?;
     }
     let mut output = run_cancellable_native(program, method, job, binary, workdir, atoms,
         positions_angstrom, charge, multiplicity, config, excited, wavefunction,
@@ -920,6 +934,26 @@ fn run_pyscf(
     }
 
     let files = pyscf_run::job_files(workdir);
+    // A reused workdir must never donate a previous run's results to this one.
+    // Remove every result artifact before launch, including artifacts the new
+    // job did not request, so stale files cannot reappear in the saveable list.
+    for path in [
+        &files.trajectory,
+        &files.geometry,
+        &files.gradient,
+        &files.hessian,
+        &files.spectrum,
+        &files.molden,
+    ] {
+        if let Err(error) = fs::remove_file(path) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                return Err(format!(
+                    "Could not remove stale PySCF output {}: {error}",
+                    path.display()
+                ));
+            }
+        }
+    }
     fs::write(
         &files.script,
         hand_written.map(str::to_string).unwrap_or_else(|| {
@@ -955,34 +989,88 @@ fn run_pyscf(
     } else {
         None
     };
+    if job.produces_frequencies() && converged == Some(false) {
+        return Err(
+            "PySCF geometry optimization did not converge; its Hessian and frequencies will not be returned or loaded."
+                .into(),
+        );
+    }
 
-    let trajectory_text = job.produces_trajectory().then(|| {
-        fs::read_to_string(&files.trajectory)
-            .or_else(|_| fs::read_to_string(&files.geometry))
-            .unwrap_or_default()
-    });
-    let hessian_path = job
-        .produces_frequencies()
-        .then(|| files.hessian.clone())
-        .filter(|path| path.is_file());
+    let energy = pyscf_run::parse_energy(&log)
+        .ok_or_else(|| "PySCF returned no finite energy; the job cannot be reported as successful.".to_string())?;
+    let trajectory_text = job
+        .produces_trajectory()
+        .then(|| {
+            fs::read_to_string(&files.trajectory)
+                .or_else(|_| fs::read_to_string(&files.geometry))
+                .unwrap_or_default()
+        })
+        .filter(|text| !text.trim().is_empty());
+    if job.produces_trajectory() && trajectory_text.is_none() {
+        return Err("PySCF returned no optimization trajectory or final geometry.".into());
+    }
 
+    let require_file = |path: &Path, description: &str| -> Result<(), String> {
+        let metadata = fs::metadata(path).map_err(|_| {
+            format!("PySCF returned no {description} (expected {}).", path.display())
+        })?;
+        if metadata.len() == 0 {
+            Err(format!("PySCF returned an empty {description} ({}).", path.display()))
+        } else {
+            Ok(())
+        }
+    };
+
+    if job == JobType::Gradient {
+        require_file(&files.gradient, "gradient")?;
+        let text = fs::read_to_string(&files.gradient)
+            .map_err(|error| format!("Could not read the PySCF gradient: {error}"))?;
+        let gradient = crate::qchem_interfaces::hessian_file::parse_turbomole_gradient(
+            &text,
+            atoms.len(),
+        )?;
+        if gradient.iter().any(|value| !value.is_finite()) {
+            return Err("PySCF returned a non-finite gradient.".into());
+        }
+    }
+
+    if job == JobType::Hessian || job.produces_frequencies() {
+        require_file(&files.hessian, "Hessian")?;
+        let text = fs::read_to_string(&files.hessian)
+            .map_err(|error| format!("Could not read the PySCF Hessian: {error}"))?;
+        let hessian = crate::qchem_interfaces::hessian_file::parse_turbomole_hessian(
+            &text,
+            atoms.len(),
+        )?;
+        if hessian.iter().any(|value| !value.is_finite()) {
+            return Err("PySCF returned a non-finite Hessian.".into());
+        }
+    }
+    if job == JobType::TdDft {
+        require_file(&files.spectrum, "excited-state spectrum")?;
+    }
+    if wavefunction {
+        require_file(&files.molden, "Molden wavefunction")?;
+    }
+
+    let hessian_path = job.produces_frequencies().then(|| files.hessian.clone());
     let mut saveable: Vec<(&'static str, PathBuf)> = Vec::new();
-    if files.gradient.is_file() {
+    if job == JobType::Gradient {
         saveable.push(("Gradient (Turbomole $grad)", files.gradient.clone()));
     }
-    if files.hessian.is_file() {
+    if job == JobType::Hessian || job.produces_frequencies() {
         saveable.push(("Hessian ($hessian)", files.hessian.clone()));
     }
     if files.geometry.is_file() {
         saveable.push(("Final geometry (.xyz)", files.geometry.clone()));
     }
-    if files.spectrum.is_file() {
+    if job == JobType::TdDft {
         saveable.push(("Excited states", files.spectrum.clone()));
     }
     if workdir.join("pyscf.out").is_file() {
         saveable.push(("PySCF output", workdir.join("pyscf.out")));
     }
-    let molden_path = files.molden.is_file().then(|| files.molden.clone());
+    let molden_path = wavefunction.then(|| files.molden.clone());
     if let Some(path) = &molden_path {
         saveable.push(("Orbitals (Molden)", path.clone()));
     }
@@ -993,12 +1081,12 @@ fn run_pyscf(
         job,
         program: QcProgram::PySCF,
         energetics: Energetics {
-            final_energy_hartree: pyscf_run::parse_energy(&log),
+            final_energy_hartree: Some(energy),
             ..Default::default()
         },
         scf: Vec::new(),
         converged,
-        trajectory_text: trajectory_text.filter(|t| !t.trim().is_empty()),
+        trajectory_text,
         kept_dir: (hessian_path.is_some() || !saveable.is_empty())
             .then(|| workdir.to_path_buf()),
         hessian_path,
@@ -1501,6 +1589,65 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn invalid_generated_methods_are_rejected_before_process_start() {
+        let dir = std::env::temp_dir().join(format!("beavyr-invalid-method-{}", std::process::id()));
+        let atoms = vec!["H".to_string(), "H".to_string()];
+        let positions = [0.0, 0.0, 0.0, 0.0, 0.0, 0.74];
+        for (program, method, functional, expected) in [
+            (QcProgram::Orca, QcMethod::Gfn1, "b3lyp", "supported"),
+            (QcProgram::Xtb, QcMethod::Hf, "b3lyp", "supported"),
+            (QcProgram::PySCF, QcMethod::Dft, "hf", "density functional"),
+        ] {
+            let config = MethodConfig {
+                functional: functional.into(),
+                ..Default::default()
+            };
+            let error = run_cancellable(
+                program,
+                Some(method),
+                JobType::SinglePoint,
+                Path::new("/nonexistent/beavyr-invalid-method"),
+                &dir,
+                &atoms,
+                &positions,
+                0,
+                1,
+                &config,
+                ExcitedStateOptions::default(),
+                false,
+                None,
+                &AtomicBool::new(false),
+                &Mutex::new(None),
+            )
+            .err()
+            .expect("invalid generated dispatch must fail");
+            assert!(error.contains(expected), "{program:?}/{method:?}: {error}");
+        }
+
+        let error = run_cancellable(
+            QcProgram::Orca,
+            Some(QcMethod::Dft),
+            JobType::Scan,
+            Path::new("/nonexistent/beavyr-invalid-method"),
+            &dir,
+            &atoms,
+            &positions,
+            0,
+            1,
+            &MethodConfig::default(),
+            ExcitedStateOptions::default(),
+            false,
+            Some("hand-written input that must not be discarded"),
+            &AtomicBool::new(false),
+            &Mutex::new(None),
+        )
+        .err()
+        .expect("multi-input custom dispatch must fail");
+        assert!(error.contains("multi-geometry"), "{error}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// xTB's own trajectory comments (` energy: ... gnorm: ...`) mean nothing
     /// to the energy plot, which reads `cycle <n> E = <v> Eh`. Rewritten, the
     /// energies come through -- from the optimiser's history where it has
@@ -1899,7 +2046,7 @@ pub fn poll_qc_run(
             // The Hessian, into the Vibrations panel, which runs it through
             // Beavyr's own projection and eigensolver -- so the modes animate
             // and the thermochemistry follows that panel's own controls.
-            if let Some(path) = &output.hessian_path {
+            if let Some(path) = output.hessian_path.as_deref().filter(|_| output.converged != Some(false)) {
                 // The optimizer has already displayed its last frame. Only a
                 // different Hessian geometry should replace it as a new structure.
                 let (atoms, positions) = crate::molecule::without_dummies(&mol.atoms, &mol.pos);

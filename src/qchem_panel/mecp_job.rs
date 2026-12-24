@@ -64,6 +64,7 @@ pub(super) fn run(
     };
     let mut config = config.clone();
     crate::qchem_interfaces::method::synchronize_method(program, &mut config, method);
+    crate::qchem_interfaces::method::validate_method_selection(program, method, &config)?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     if program == QcProgram::Orca
         && config.mecp.driver == crate::qchem_interfaces::job::mecp::Driver::Orca

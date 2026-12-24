@@ -60,13 +60,13 @@ fn sync(state: &mut EditorState, panel: &mut QcPanelState, mol: &Molecule) {
 }
 
 pub(super) fn entry(ui: &mut egui::Ui, panel: &mut QcPanelState, mol: &Molecule, running: bool) {
-    if !panel.has_input_file() {
+    if !panel.has_input_file() && !(panel.advanced && panel.accepts_input_file()) {
         return;
     }
     let mut state = state(ui.ctx());
     ui.horizontal_wrapped(|ui| {
         if ui
-            .add_enabled(!running, egui::Button::new("Edit input…"))
+            .add_enabled(!running && panel.has_input_file(), egui::Button::new("Edit input…"))
             .on_hover_text("Open the input in a large, resizable editor")
             .clicked_once()
         {
@@ -152,8 +152,10 @@ pub(crate) fn show(
             let running = task.is_running();
             let mut presentation = presentation(ctx);
             let code = code_status(&mut presentation, panel, opt_panel);
-            let reason = if !panel.has_input_file() {
-                Some("Choose a code with an editable input file to run this input".to_owned())
+            let reason = if let Some(problem) = panel.custom_input_problem() {
+                Some(problem.to_owned())
+            } else if !panel.has_input_file() {
+                Some("Choose a direct job with an editable input file to run this input".to_owned())
             } else {
                 program_mismatch(ctx, panel).or_else(|| blocking_reason(panel, mol, &code))
             };

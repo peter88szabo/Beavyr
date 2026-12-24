@@ -211,6 +211,19 @@ if not geometry_converged:
         );
     }
 
+    if job.produces_frequencies() && job.produces_trajectory() {
+        script.push_str(
+            r#"
+# A Hessian at an unconverged geometry is not a frequency analysis of a
+# stationary point. Stop before the final SCF/Hessian stages; the runner also
+# refuses any sentinel Hessian a hand-written script might leave behind.
+if not geometry_converged:
+    sys.stderr.write("PySCF geometry optimization did not converge; frequencies were not calculated.\n")
+    sys.exit(3)
+"#,
+        );
+    }
+
     // The energy is always wanted, and after an optimisation it has to be the
     // optimised geometry's, so the mean field is rebuilt on whichever molecule
     // we ended up with rather than reusing the one the optimiser started from.
@@ -331,6 +344,7 @@ pub fn parse_energy(stdout: &str) -> Option<f64> {
         .lines()
         .find_map(|line| line.strip_prefix("energy "))
         .and_then(|rest| rest.trim().parse().ok())
+        .filter(|energy: &f64| energy.is_finite())
 }
 
 /// The optimizer's own status, independent of the later SCF calculation.
@@ -468,6 +482,9 @@ mod tests {
         let both = script_text(JobType::OptimizeThenFrequencies, 0, 1, &method(), super::super::job::ExcitedStateOptions::default(), false, &atoms(), &water());
         assert!(both.contains("geometric_solver"), "{both}");
         assert!(both.contains("mf.Hessian()"), "{both}");
+        assert!(both.contains("if not geometry_converged"), "{both}");
+        assert!(both.contains("frequencies were not calculated"), "{both}");
+        assert!(!opt.contains("frequencies were not calculated"), "{opt}");
     }
 
     /// The Hessian is written behind a Turbomole header so Beavyr's existing
@@ -548,6 +565,8 @@ mod tests {
         let energy = parse_energy(stdout).expect("the energy is printed");
         assert!((energy + 75.322_774_764_508).abs() < 1.0e-12);
         assert_eq!(parse_energy("natoms 3\n"), None);
+        assert_eq!(parse_energy("energy NaN\n"), None);
+        assert_eq!(parse_energy("energy inf\n"), None);
     }
 
     /// Copying a failure preserves its traceback, not only its last line.
