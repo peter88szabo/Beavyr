@@ -150,6 +150,29 @@ fn viewing_a_result_restores_its_atoms_and_reports_a_geometry_change() {
 }
 
 #[test]
+fn unranked_rows_show_the_reason_and_can_still_be_previewed() {
+    use crate::conformer::refine::{Exclusion, Unranked};
+    let mut fixture = Fixture::new();
+    let outcome = fixture.run.outcome.as_mut().unwrap();
+    outcome.refined_with_xtb = true;
+    outcome.unranked.push(Unranked {
+        original_rank: 3,
+        positions_angstrom: vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.1],
+        reason: Exclusion::ForceFieldRetry,
+    });
+    fixture.frame(vec![], false);
+    let (output, _, _) = fixture.frame(vec![], false);
+    text_position(&output, "GFN-FF fallback");
+    let row = text_position(&output, "Original 3");
+    let empty_population = text_position(&output, "—");
+    assert!((empty_population.y - row.y).abs() < 3.0);
+    let view = text_position(&output, "View");
+    assert!(fixture.click(egui::pos2(view.x, row.y), false));
+    assert_eq!(fixture.run.previewing, Some(2));
+    assert_eq!(fixture.mol.pos[1], Vec3::new(0.0, 0.0, 1.1));
+}
+
+#[test]
 fn loading_results_as_a_trajectory_works_from_the_separate_window() {
     let mut fixture = Fixture::new();
     fixture.frame(vec![], false);

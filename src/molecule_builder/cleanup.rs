@@ -29,13 +29,15 @@ pub enum Scope {
 pub struct Preview {
     atoms: Vec<String>,
     original: Vec<Vec3>,
+    topology: Option<super::topology::Topology>,
+    frozen: BTreeSet<usize>,
     pub positions: Vec<Vec3>,
     pub report: String,
 }
 
 impl Preview {
     pub fn matches(&self, mol: &Molecule) -> bool {
-        self.atoms == mol.atoms && self.original == mol.pos
+        self.atoms == mol.atoms && self.original == mol.pos && self.topology == mol.topology
     }
 }
 
@@ -71,11 +73,12 @@ impl Cleanup {
         self.job.is_some()
     }
 
-    /// Relax every atom; nothing is held fixed.
-    pub fn start(&mut self, mol: &Molecule) {
+    /// Run on a snapshot. The displayed molecule stays intact even if cleanup fails.
+    pub fn start(&mut self, mol: &Molecule, selection: &Selection) {
         self.cancel();
         self.error = None;
         let mol = mol.clone();
+        let selection = selection.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let result = Arc::new(Mutex::new(None));
         self.job = Some(Arc::new(Job {
@@ -84,8 +87,8 @@ impl Cleanup {
         }));
         bevy::tasks::AsyncComputeTaskPool::get()
             .spawn(async move {
-                let output = relax(&mol, &Selection::default(), Scope::Whole, &cancel)
-                    .map_err(|e| e.to_string());
+                let output =
+                    relax(&mol, &selection, Scope::Whole, &cancel).map_err(|e| e.to_string());
                 if let Ok(mut slot) = result.lock() {
                     *slot = Some(output);
                 }
@@ -125,8 +128,15 @@ impl Cleanup {
         self.error.take()
     }
 
-    pub fn accepted(&mut self, mol: &Molecule) -> std::result::Result<Preview, String> {
+    pub fn accepted(
+        &mut self,
+        mol: &Molecule,
+        selection: &Selection,
+    ) -> std::result::Result<Preview, String> {
         match self.preview.take() {
+            Some(preview) if preview.frozen != selection.frozen => {
+                Err("Frozen atoms changed during cleanup. Run cleanup again.".into())
+            }
             Some(preview) if preview.matches(mol) => Ok(preview),
             Some(_) => Err("The structure changed during cleanup; nothing was applied.".into()),
             None => Err("Cleanup has not finished.".into()),
@@ -191,20 +201,21 @@ pub fn relax(
     if mol.pos.len() != mol.atoms.len() || mol.pos.iter().any(|p| !p.is_finite()) {
         bail!("Invalid coordinates.");
     }
-    let mobile = movable(mol, selection, scope);
+    let mut mobile = movable(mol, selection, scope);
+    // Keep an open site's offset from its centre, so it remains usable for
+    // chelate placement. A frozen site also anchors its centre.
+    let vacancies = super::coordination::vacancies(mol);
+    for &(centre, site) in &vacancies {
+        if selection.frozen.contains(&site) {
+            mobile.remove(&centre);
+        }
+    }
     if mobile.is_empty() {
         bail!("No movable atoms. Select atoms or unfreeze them first.");
     }
-    // Dummies are excluded from the force field but retained, fixed, in the editor.
-    let real: Vec<_> = mol
-        .atoms
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| !is_dummy(s))
-        .map(|(i, _)| i)
-        .collect();
-    let (mut perceived, _) = crate::calculation_geometry::prepare(mol)
-        .map_err(anyhow::Error::msg)?;
+    // The mapping is from displayed atom indices to the dummy-free copy.
+    let (mut perceived, mapping) =
+        crate::calculation_geometry::prepare(mol).map_err(anyhow::Error::msg)?;
     perceived.recompute_bonds(1.2, 2.5);
     let topology =
         DreidingTopology::build(&perceived).map_err(|e| {
@@ -216,11 +227,10 @@ pub fn relax(
         .flat_map(|p| [p.x as f64, p.y as f64, p.z as f64])
         .map(|x| x / BOHR_TO_ANGSTROM)
         .collect();
-    let indices: Vec<_> = real
+    let indices: Vec<_> = mobile
         .iter()
-        .enumerate()
-        .filter(|(_, original)| mobile.contains(original))
-        .flat_map(|(i, _)| [3 * i, 3 * i + 1, 3 * i + 2])
+        .filter_map(|&original| mapping[original])
+        .flat_map(|i| [3 * i, 3 * i + 1, 3 * i + 2])
         .collect();
     let x: Vec<_> = indices.iter().map(|&i| full[i]).collect();
     let mut objective = FreeCoordinates {
@@ -247,13 +257,18 @@ pub fn relax(
     }
     objective.update(&result.x)?;
     let mut positions = mol.pos.clone();
-    for (i, &original) in real.iter().enumerate() {
-        if mobile.contains(&original) {
+    for &original in &mobile {
+        if let Some(i) = mapping[original] {
             positions[original] = Vec3::new(
                 objective.full[3 * i] as f32,
                 objective.full[3 * i + 1] as f32,
                 objective.full[3 * i + 2] as f32,
             ) * BOHR_TO_ANGSTROM as f32;
+        }
+    }
+    for (centre, site) in vacancies {
+        if mobile.contains(&centre) {
+            positions[site] = mol.pos[site] + (positions[centre] - mol.pos[centre]);
         }
     }
     if positions.iter().any(|p| !p.is_finite()) {
@@ -276,6 +291,8 @@ pub fn relax(
     Ok(Preview {
         atoms: mol.atoms.clone(),
         original: mol.pos.clone(),
+        topology: mol.topology.clone(),
+        frozen: selection.frozen.clone(),
         positions,
         report,
     })
@@ -350,6 +367,23 @@ mod tests {
         assert_ne!(p.positions[1], mol.pos[1]);
     }
     #[test]
+    fn a_frozen_vacancy_preserves_the_shell_while_the_ligand_relaxes() {
+        use crate::molecule_builder::coordination;
+
+        let mut mol = Molecule::from_xyz("2\n\nO 0 0 0\nH 1.1 0 0\n");
+        mol.recompute_bonds(1.2, 2.5);
+        let placement = coordination::place(&mut mol, Some(0), &Default::default()).unwrap();
+        let mut selection = Selection::default();
+        selection.frozen.insert(placement.first_site.unwrap());
+        let preview = relax(&mol, &selection, Scope::Whole, &AtomicBool::new(false)).unwrap();
+        assert_eq!(preview.positions[0], mol.pos[0]);
+        assert_ne!(preview.positions[1], mol.pos[1]);
+        assert_eq!(preview.positions[2..], mol.pos[2..]);
+        mol.topology.as_mut().unwrap().bonds.pop();
+        assert!(!preview.matches(&mol));
+    }
+
+    #[test]
     fn invalid_or_cancelled_cleanup_cannot_be_accepted() {
         let mol = water();
         assert!(relax(
@@ -386,9 +420,9 @@ mod tests {
         );
         let mut changed = mol.clone();
         changed.pos[0].x += 0.01;
-        assert!(state.accepted(&changed).is_err());
+        assert!(state.accepted(&changed, &Selection::default()).is_err());
         state.cancel();
-        assert!(state.accepted(&mol).is_err());
+        assert!(state.accepted(&mol, &Selection::default()).is_err());
     }
 
     #[test]

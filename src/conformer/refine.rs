@@ -20,12 +20,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result};
 
+use crate::forcefield::dreiding::objective::{BOHR_TO_ANGSTROM, HARTREE_TO_KCAL};
 use crate::optimizer::minimum_cartesian::{
     minimize_cartesian, CartesianMinimumMethod, CartesianMinimumOptions,
 };
 use crate::optimizer::traits::Objective;
-use crate::forcefield::dreiding::objective::BOHR_TO_ANGSTROM;
-use crate::qchem_interfaces::xtbrun::{call_xtb_in, QcInput};
+use crate::qchem_interfaces::xtbrun::{call_xtb_in, QcInput, XtbCall};
 
 use super::{Conformer, ConformerOutcome};
 
@@ -50,8 +50,7 @@ pub struct XtbObjective<'a> {
     input: QcInput,
     /// Counted so a caller can report how much external work something cost.
     pub calls: usize,
-    /// Set the moment any call in this objective's life fell back to the force
-    /// field, so the caller can say the number it got is not what it asked for.
+    /// Reject the whole optimisation if a step used the force-field retry.
     pub fell_back: bool,
 }
 
@@ -82,6 +81,20 @@ impl<'a> XtbObjective<'a> {
             calls: 0,
             fell_back: false,
         }
+    }
+
+    fn evaluate(&mut self, x: &[f64], mode: &str) -> Result<XtbCall> {
+        self.calls += 1;
+        let call = call_xtb_in(&self.workdir, x, self.atoms, &self.input, mode)
+            .map_err(anyhow::Error::msg)?;
+        // Do not feed even one line-search step from a different surface into
+        // an optimisation. The final energy alone cannot detect that switch.
+        if call.fell_back {
+            self.calls += 1;
+            self.fell_back = true;
+            anyhow::bail!("The requested xTB calculation failed. Its GFN-FF retry cannot be used for ranking.");
+        }
+        Ok(call)
     }
 }
 
@@ -213,47 +226,24 @@ impl Objective for BehemothObjective<'_> {
 
 impl Objective for XtbObjective<'_> {
     fn energy(&mut self, x: &[f64]) -> Result<f64> {
-        self.calls += 1;
-        // `--dipole` is the cheapest single-point argument that still prints the total energy.
-        let call = call_xtb_in(&self.workdir, x, self.atoms, &self.input, "--dipole")
-            .map_err(|e| anyhow!("{e}"))?;
-        self.fell_back |= call.fell_back;
-        Ok(call.energy)
+        Ok(self.evaluate(x, "--dipole")?.energy)
     }
 
     fn gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<()> {
-        self.calls += 1;
-        let call = call_xtb_in(&self.workdir, x, self.atoms, &self.input, "--grad")
-            .map_err(|e| anyhow!("{e}"))?;
-        self.fell_back |= call.fell_back;
-        let gradient = call.gradient;
-        if gradient.len() != grad.len() {
-            return Err(anyhow!(
-                "xTB returned {} gradient components for {} coordinates",
-                gradient.len(),
-                grad.len()
-            ));
-        }
-        grad.copy_from_slice(&gradient);
-        Ok(())
+        self.energy_gradient(x, grad).map(|_| ())
     }
 
     fn energy_gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<f64> {
-        self.calls += 1;
-        // One call for both, which halves the number of process launches.
-        let call = call_xtb_in(&self.workdir, x, self.atoms, &self.input, "--grad")
-            .map_err(|e| anyhow!("{e}"))?;
-        self.fell_back |= call.fell_back;
-        let (energy, gradient) = (call.energy, call.gradient);
-        if gradient.len() != grad.len() {
+        let call = self.evaluate(x, "--grad")?;
+        if call.gradient.len() != grad.len() {
             return Err(anyhow!(
                 "xTB returned {} gradient components for {} coordinates",
-                gradient.len(),
+                call.gradient.len(),
                 grad.len()
             ));
         }
-        grad.copy_from_slice(&gradient);
-        Ok(energy)
+        grad.copy_from_slice(&call.gradient);
+        Ok(call.energy)
     }
 }
 
@@ -273,32 +263,53 @@ fn refine_options() -> CartesianMinimumOptions {
     }
 }
 
-/// What a refinement did.
+/// Excluded geometries have no energy or population on the ranked surface.
 #[derive(Debug, Clone)]
-pub struct Refinement {
-    /// How many conformers were re-optimised.
-    pub refined: usize,
-    /// How many xTB calls that took.
-    pub xtb_calls: usize,
-    /// How many conformers changed places in the ranking.
-    pub reordered: usize,
-    /// Which conformers, by their position in the list, got an energy from the
-    /// force-field retry rather than from the method that was asked for.
-    ///
-    /// Not an error: the retry is how a structure whose self-consistent field
-    /// will not converge still produces a number. But it is a different energy
-    /// surface, so these are not comparable with the rest and their place in
-    /// the ranking means nothing. Reported so the user can see which, rather
-    /// than being left to wonder why one conformer sits oddly.
-    pub fell_back: Vec<usize>,
+pub struct Unranked {
+    pub original_rank: usize,
+    pub positions_angstrom: Vec<f64>,
+    pub reason: Exclusion,
 }
 
-/// Re-optimises the leading conformers with GFN2-xTB and re-ranks the set.
-///
-/// `binary` is the xTB executable. `take` is how many conformers to refine, counted from the
-/// lowest; anything past it is left where it is, after the refined ones, and keeps its DREIDING
-/// energy -- which is why the outcome records that the energies are mixed rather than pretending
-/// otherwise. Passing more than there are conformers refines all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exclusion {
+    OutsideLimit,
+    ForceFieldRetry,
+    Unconverged,
+}
+
+impl Exclusion {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OutsideLimit => "Outside refinement limit",
+            Self::ForceFieldRetry => "GFN-FF fallback",
+            Self::Unconverged => "GFN2 did not converge",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Refinement {
+    pub refined: usize,
+    pub xtb_calls: usize,
+    pub reordered: usize,
+}
+
+/// The UI and CLI use a fresh scratch tree for every refinement, including
+/// a retry of the same search after an external program error.
+pub fn rerank(
+    outcome: &mut ConformerOutcome,
+    binary: &Path,
+    charge: i32,
+    multiplicity: i32,
+    take: usize,
+) -> Result<Refinement> {
+    let scratch = super::ExternalScratch::new().map_err(anyhow::Error::msg)?;
+    refine_with_xtb(outcome, binary, &scratch.0, charge, multiplicity, take)
+}
+
+/// Commit the new ranking only when comparable GFN2 minima are available.
+/// Keep excluded structures separately, with their original search geometry.
 pub fn refine_with_xtb(
     outcome: &mut ConformerOutcome,
     binary: &Path,
@@ -307,139 +318,92 @@ pub fn refine_with_xtb(
     multiplicity: i32,
     take: usize,
 ) -> Result<Refinement> {
-    if outcome.conformers.is_empty() {
-        return Ok(Refinement {
-            refined: 0,
-            xtb_calls: 0,
-            reordered: 0,
-            fell_back: Vec::new(),
-        });
+    if outcome.conformers.is_empty() || take == 0 {
+        return Ok(Refinement::default());
+    }
+    if outcome.refined_with_xtb {
+        anyhow::bail!("This search has already been re-ranked with GFN2-xTB.");
     }
 
-    let input = QcInput {
-        path: binary.to_path_buf(),
-        functional: String::new(),
-        charge,
-        multiplicity,
-        // GFN2-xTB, one thread each.
-        //
-        // GFN2 rather than GFN-FF: it is a semiempirical tight-binding method with an SCF, not a
-        // force field, so it describes polarisation and dispersion properly -- which is the whole
-        // reason to re-rank at all. It costs more per structure than GFN-FF, but the count is
-        // dozens of conformers rather than the tens of thousands the search itself needs, so the
-        // cost lands in minutes either way.
-        //
-        // The thread limit is so that running several conformers at once does not oversubscribe
-        // the machine.
-        additional: "--gfn 2 -P 1".to_string(),
-        wfu: false,
-    };
-
-    let take = outcome.conformers.len().min(take.max(1));
-    let before: Vec<Vec<f64>> = outcome.conformers[..take]
-        .iter()
-        .map(|c| c.positions_angstrom.clone())
-        .collect();
-
-    let mut energies = Vec::with_capacity(take);
-    let mut calls = 0usize;
-    // Which conformers got a force-field number instead of the method asked
-    // for, recorded per conformer rather than as a single flag: knowing that
-    // "one of these is not comparable" without knowing which would be worse
-    // than useless.
-    let mut fell_back: Vec<usize> = Vec::new();
-    for (index, positions) in before.iter().enumerate() {
-        let mut objective = XtbObjective {
-            workdir: scratch.join(format!("conformer_{index:03}")),
-            atoms: &outcome.atoms,
-            input: input.clone(),
-            calls: 0,
-            fell_back: false,
+    let mut ranked = Vec::with_capacity(take.min(outcome.conformers.len()));
+    let mut unranked = Vec::new();
+    let mut calls = 0;
+    for (index, conformer) in outcome.conformers.iter().enumerate() {
+        let exclude = |reason| Unranked {
+            original_rank: index + 1,
+            positions_angstrom: conformer.positions_angstrom.clone(),
+            reason,
         };
-        let x_bohr: Vec<f64> = positions
+        if index >= take {
+            unranked.push(exclude(Exclusion::OutsideLimit));
+            continue;
+        }
+        let mut objective = XtbObjective::new(
+            scratch.join(format!("conformer_{index:03}")),
+            &outcome.atoms,
+            binary,
+            GFN2_SINGLE_THREAD,
+            charge,
+            multiplicity,
+        );
+        let x_bohr = conformer
+            .positions_angstrom
             .iter()
-            .map(|a| a / crate::forcefield::dreiding::objective::BOHR_TO_ANGSTROM)
+            .map(|a| a / BOHR_TO_ANGSTROM)
             .collect();
-        let result = minimize_cartesian(x_bohr, &mut objective, refine_options())?;
+        let result = minimize_cartesian(x_bohr, &mut objective, refine_options());
         calls += objective.calls;
         if objective.fell_back {
-            fell_back.push(index);
+            unranked.push(exclude(Exclusion::ForceFieldRetry));
+            continue;
         }
-        energies.push((index, result.energy, result.x));
+        let result = result.map_err(|e| anyhow!("Conformer {}: {e}", index + 1))?;
+        if !result.converged {
+            unranked.push(exclude(Exclusion::Unconverged));
+            continue;
+        }
+        if !result.energy.is_finite() || result.x.iter().any(|v| !v.is_finite()) {
+            anyhow::bail!("Conformer {} returned a non-finite GFN2 result.", index + 1);
+        }
+        ranked.push((index, result.energy, result.x));
     }
 
-    // Re-rank on the GFN2 energies, lowest first.
-    let mut order: Vec<usize> = (0..take).collect();
-    order.sort_by(|a, b| energies[*a].1.total_cmp(&energies[*b].1));
-    let reordered = order.iter().enumerate().filter(|(at, was)| *at != **was).count();
-
-    let lowest = energies
-        .iter()
-        .map(|(_, energy, _)| *energy)
-        .fold(f64::INFINITY, f64::min);
-    let refined: Vec<Conformer> = order
-        .iter()
-        .map(|&slot| {
-            let (_, energy, ref x) = energies[slot];
-            Conformer {
-                positions_angstrom: x
-                    .iter()
-                    .map(|b| b * crate::forcefield::dreiding::objective::BOHR_TO_ANGSTROM)
-                    .collect(),
-                relative_energy_kcal: (energy - lowest)
-                    * crate::forcefield::dreiding::objective::HARTREE_TO_KCAL,
-                // Filled in below, once the whole set is known.
-                population_fraction: 0.0,
-                energy_hartree: Some(energy),
-            }
-        })
-        .collect();
-
-    // Everything past the cap keeps its place and its DREIDING energy, shifted so it still sits
-    // above the refined set rather than appearing to compete with it.
-    let tail_offset = refined
-        .last()
-        .map(|c| c.relative_energy_kcal)
-        .unwrap_or(0.0);
-    let tail: Vec<Conformer> = outcome.conformers[take..]
-        .iter()
-        .map(|c| Conformer {
-            positions_angstrom: c.positions_angstrom.clone(),
-            relative_energy_kcal: c.relative_energy_kcal + tail_offset,
-            population_fraction: 0.0,
-            // Still the search's energy, not GFN2: not comparable with the refined set.
-            energy_hartree: None,
-        })
-        .collect();
-
-    outcome.conformers = refined.into_iter().chain(tail).collect();
-    let relative: Vec<f64> = outcome
-        .conformers
-        .iter()
-        .map(|c| c.relative_energy_kcal)
-        .collect();
-    for (conformer, fraction) in outcome
-        .conformers
-        .iter_mut()
-        .zip(super::populations(&relative))
-    {
-        conformer.population_fraction = fraction;
-    }
-    outcome.refined_with_xtb = true;
-
-    // Recorded against the new order, since that is the list the user reads.
-    let fell_back = order
+    ranked.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let Some(&(_, lowest, _)) = ranked.first() else {
+        anyhow::bail!(
+            "No conformers converged with GFN2-xTB. The original search ranking is unchanged."
+        );
+    };
+    let reordered = ranked
         .iter()
         .enumerate()
-        .filter(|(_, was)| fell_back.contains(was))
-        .map(|(at, _)| at)
+        .filter(|(i, item)| *i != item.0)
+        .count();
+    let relative: Vec<_> = ranked
+        .iter()
+        .map(|(_, energy, _)| (energy - lowest) * HARTREE_TO_KCAL)
         .collect();
+    if relative.iter().any(|e| !e.is_finite()) {
+        anyhow::bail!("The GFN2 relative energies are outside the supported range.");
+    }
+    let populations = super::populations(&relative);
+    outcome.conformers = ranked
+        .into_iter()
+        .enumerate()
+        .map(|(i, (_, energy, x))| Conformer {
+            positions_angstrom: x.into_iter().map(|b| b * BOHR_TO_ANGSTROM).collect(),
+            relative_energy_kcal: relative[i],
+            population_fraction: populations[i],
+            energy_hartree: Some(energy),
+        })
+        .collect();
+    outcome.unranked = unranked;
+    outcome.refined_with_xtb = true;
 
     Ok(Refinement {
-        refined: take,
+        refined: outcome.conformers.len(),
         xtb_calls: calls,
         reordered,
-        fell_back,
     })
 }
 
@@ -460,7 +424,8 @@ mod tests {
         use crate::molecule::Molecule;
         use crate::qchem_interfaces::program::QcProgram;
 
-        let configured = crate::qchem_interfaces::config::load_path(QcProgram::Xtb);
+        let configured = std::env::var("BEAVYR_TEST_XTB")
+            .unwrap_or_else(|_| crate::qchem_interfaces::config::load_path(QcProgram::Xtb));
         let Ok(binary) =
             crate::qchem_interfaces::xtb_optimize::resolve_program_executable(QcProgram::Xtb, &configured)
         else {
@@ -535,12 +500,16 @@ mod tests {
         assert!(DEFAULT_REFINE_TOP >= 10 && DEFAULT_REFINE_TOP <= 50);
     }
 
-    /// An empty set must be a no-op rather than an error: a search that found nothing is not a
-    /// refinement failure.
-    #[test]
-    fn refining_nothing_is_not_an_error() {
-        let mut outcome = ConformerOutcome {
-            conformers: Vec::new(),
+    fn search_result(count: usize) -> ConformerOutcome {
+        ConformerOutcome {
+            conformers: (0..count)
+                .map(|index| Conformer {
+                    positions_angstrom: vec![index as f64, 0.0, 0.0],
+                    relative_energy_kcal: index as f64 * 0.01,
+                    population_fraction: 1.0 / count as f64,
+                    energy_hartree: None,
+                })
+                .collect(),
             rotors: 0,
             rings: 0,
             generations: 0,
@@ -553,10 +522,154 @@ mod tests {
             local_optimizer: crate::optimizer::conformer_search::LocalOptimizer::Cartesian,
             constrained: 0,
             best_found_in_generation: 0,
-            atoms: Vec::new(),
+            atoms: vec!["He".into()],
             radical_warning: None,
             refined_with_xtb: false,
-        };
+            unranked: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn concurrent_searches_have_independent_gradient_files_and_clean_up_on_drop() {
+        use crate::conformer::ExternalScratch;
+        let first = ExternalScratch::new().unwrap();
+        let other = ExternalScratch::new().unwrap();
+        let first_gradient = first.0.join("gradient");
+        let other_gradient = other.0.join("gradient");
+        std::fs::write(&first_gradient, "first").unwrap();
+        assert!(!other_gradient.exists());
+        std::fs::write(&other_gradient, "other").unwrap();
+        drop(first);
+        assert!(!first_gradient.exists());
+        assert_eq!(std::fs::read_to_string(other_gradient).unwrap(), "other");
+    }
+
+    #[cfg(unix)]
+    fn mock_xtb() -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::qchem_interfaces::xtb_optimize::create_xtb_run_dir(&std::env::temp_dir())
+            .unwrap();
+        let binary = dir.join("xtb");
+        // The retry and the unconverged geometry have artificially low energies.
+        // Either would dominate the populations if accidentally included.
+        std::fs::write(
+            &binary,
+            r#"#!/bin/sh
+echo "$*" >> calls
+g=0
+run="$PWD"
+if test -f ../only_retry; then run=./retry; fi
+case "$run" in
+    */conformer_000) e=-1.000 ;;
+    */conformer_001|*/retry)
+        case "$*" in
+            *--gfnff*) e=-100.0 ;;
+            *) exit 1 ;;
+        esac ;;
+    */conformer_002) e=-1.001 ;;
+    */conformer_003) e=-200.0; g=1 ;;
+    *) exit 2 ;;
+esac
+printf '$grad\ncycle 1\n0 0 0 He\n%s 0 0\n$end\n' "$g" > gradient
+echo "TOTAL ENERGY $e"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        (dir, binary)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_converged_gfn2_minima_get_ranks_relative_energies_and_populations() {
+        let (scratch, binary) = mock_xtb();
+        let mut outcome = search_result(5);
+        let before = outcome.clone();
+        let report = refine_with_xtb(&mut outcome, &binary, &scratch, -1, 2, 4).unwrap();
+        assert_eq!(report.refined, 2);
+        assert!(outcome.refined_with_xtb);
+        assert_eq!(outcome.conformers.len(), 2);
+        let ranked = &outcome.conformers;
+        assert_eq!(ranked[0].energy_hartree, Some(-1.001));
+        assert_eq!(ranked[1].energy_hartree, Some(-1.0));
+        assert_eq!(ranked[0].relative_energy_kcal, 0.0);
+        let delta = 0.001 * HARTREE_TO_KCAL;
+        assert!((ranked[1].relative_energy_kcal - delta).abs() < 1e-10);
+        let expected = super::super::populations(&[0.0, delta]);
+        for (c, fraction) in ranked.iter().zip(expected) {
+            assert!((c.population_fraction - fraction).abs() < 1e-10);
+        }
+        let excluded = &outcome.unranked;
+        assert_eq!(excluded.len(), 3);
+        assert_eq!(excluded[0].reason, Exclusion::ForceFieldRetry);
+        assert_eq!(excluded[1].reason, Exclusion::Unconverged);
+        assert_eq!(excluded[2].reason, Exclusion::OutsideLimit);
+        for c in excluded {
+            assert_eq!(
+                c.positions_angstrom,
+                before.conformers[c.original_rank - 1].positions_angstrom
+            );
+        }
+        assert!(!scratch.join("conformer_004").exists());
+        let commands = std::fs::read_to_string(scratch.join("conformer_000/calls")).unwrap();
+        assert!(commands
+            .lines()
+            .all(|l| l.contains("-c -1 -u 1") && l.contains("--gfn 2")));
+        std::fs::remove_dir_all(scratch).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_refined_structure_receives_all_the_population_without_tail_offsets() {
+        let (scratch, binary) = mock_xtb();
+        let mut outcome = search_result(3);
+        rerank(&mut outcome, &binary, 0, 1, 1).unwrap();
+        assert_eq!(outcome.conformers.len(), 1);
+        assert_eq!(outcome.conformers[0].relative_energy_kcal, 0.0);
+        assert_eq!(outcome.conformers[0].population_fraction, 1.0);
+        assert_eq!(outcome.unranked.len(), 2);
+        assert!(outcome
+            .unranked
+            .iter()
+            .all(|c| c.reason == Exclusion::OutsideLimit));
+        std::fs::remove_dir_all(scratch).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fallback_never_enters_an_xtb_search_or_overwrites_a_valid_ranking() {
+        let (scratch, binary) = mock_xtb();
+        let atoms = ["He".to_owned()];
+        let mut objective = XtbObjective::new(
+            scratch.join("retry"),
+            &atoms,
+            &binary,
+            GFN2_SINGLE_THREAD,
+            0,
+            1,
+        );
+        let mut gradient = [9.0; 3];
+        assert!(objective.energy(&[0.0; 3]).is_err());
+        assert!(objective.gradient(&[0.0; 3], &mut gradient).is_err());
+        assert_eq!(gradient, [9.0; 3]);
+        assert!(objective.fell_back);
+
+        let mut outcome = search_result(3);
+        // Force every attempted structure onto the retry path.
+        std::fs::write(scratch.join("only_retry"), "").unwrap();
+        let error = refine_with_xtb(&mut outcome, &binary, &scratch, 0, 1, 2).unwrap_err();
+        assert!(error.to_string().contains("No conformers converged"));
+        assert!(!outcome.refined_with_xtb);
+        assert_eq!(outcome.conformers.len(), 3);
+        assert!(outcome.unranked.is_empty());
+        assert_eq!(outcome.conformers[1].relative_energy_kcal, 0.01);
+        assert_eq!(outcome.conformers[1].population_fraction, 1.0 / 3.0);
+        std::fs::remove_dir_all(scratch).unwrap();
+    }
+
+    #[test]
+    fn refining_nothing_is_not_an_error() {
+        let mut outcome = search_result(0);
         let report = refine_with_xtb(
             &mut outcome,
             Path::new("/nonexistent/xtb"),

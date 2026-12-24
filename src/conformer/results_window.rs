@@ -129,14 +129,11 @@ fn results_section(
             if rings == 1 { "" } else { "s" }
         ),
     };
+    let total = outcome.conformers.len() + outcome.unranked.len();
     ui.label(format!(
         "{} conformer{} from {freedom}, in {:.1} s on {} core{}.",
-        outcome.conformers.len(),
-        if outcome.conformers.len() == 1 {
-            ""
-        } else {
-            "s"
-        },
+        total,
+        if total == 1 { "" } else { "s" },
         outcome.elapsed.as_secs_f64(),
         outcome.workers,
         if outcome.workers == 1 { "" } else { "s" }
@@ -192,7 +189,7 @@ fn results_section(
         }
         if ui
             .button("Save as XYZ trajectory")
-            .on_hover_text("One XYZ frame per conformer, ordered by energy.")
+            .on_hover_text("Ranked conformers first, followed by any unranked original geometries.")
             .clicked_once()
         {
             save_trajectory(ui.ctx(), outcome);
@@ -214,15 +211,23 @@ fn results_section(
                     ui.label("");
                     ui.end_row();
 
-                    for (index, conformer) in outcome.conformers.iter().enumerate() {
+                    for (index, row) in result_rows(outcome).enumerate() {
                         let showing = run.previewing == Some(index);
-                        ui.label(format!("{}", index + 1));
-                        ui.label(format!("{:.2}", conformer.relative_energy_kcal));
-                        // Below a tenth of a percent the number stops being informative.
-                        if conformer.population_fraction >= 0.001 {
-                            ui.label(format!("{:.1} %", conformer.population_fraction * 100.0));
-                        } else {
-                            ui.label(egui::RichText::new("< 0.1 %").weak());
+                        match &row {
+                            ResultRow::Ranked(c) => {
+                                ui.label(format!("{}", index + 1));
+                                ui.label(format!("{:.2}", c.relative_energy_kcal));
+                                if c.population_fraction >= 0.001 {
+                                    ui.label(format!("{:.1} %", c.population_fraction * 100.0));
+                                } else {
+                                    ui.label(egui::RichText::new("< 0.1 %").weak());
+                                }
+                            }
+                            ResultRow::Unranked(c) => {
+                                ui.weak(format!("Original {}", c.original_rank));
+                                ui.weak(c.reason.label());
+                                ui.weak("—");
+                            }
                         }
                         if ui
                             .add(
@@ -237,8 +242,7 @@ fn results_section(
                             mol.atoms = outcome.atoms.clone();
                             traj.clear_for_structure();
                             mol.set_pos(
-                                conformer
-                                    .positions_angstrom
+                                row.positions()
                                     .chunks_exact(3)
                                     .map(|c| Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32))
                                     .collect(),

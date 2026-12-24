@@ -93,9 +93,16 @@ pub fn prepare(
     std::fs::create_dir_all(workdir)
         .map_err(|e| format!("Could not create the run directory: {e}"))?;
 
-    for stale in [gradient_path(program, workdir), energy_source(program, workdir)] {
-        if stale.is_file() {
-            let _ = std::fs::remove_file(&stale);
+    if program == QcProgram::Xtb {
+        super::xtbrun::clear_gradient(&gradient_path(program, workdir))?;
+    } else {
+        for stale in [
+            gradient_path(program, workdir),
+            energy_source(program, workdir),
+        ] {
+            if stale.is_file() {
+                let _ = std::fs::remove_file(&stale);
+            }
         }
     }
 
@@ -409,6 +416,30 @@ mod tests {
 
     fn atoms() -> Vec<String> {
         ["O", "H", "H"].iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn xtb_must_clear_the_previous_gradient_before_starting() {
+        let dir = crate::qchem_interfaces::xtb_optimize::create_xtb_run_dir(&std::env::temp_dir())
+            .unwrap();
+        let path = gradient_path(QcProgram::Xtb, &dir);
+        let prepare_xtb = || {
+            prepare(
+                QcProgram::Xtb,
+                &dir,
+                &atoms(),
+                &[0.0; 9],
+                0,
+                1,
+                &MethodConfig::default(),
+            )
+        };
+        std::fs::write(&path, "old gradient").unwrap();
+        prepare_xtb().unwrap();
+        assert!(!path.exists());
+        std::fs::create_dir(&path).unwrap();
+        assert!(prepare_xtb().unwrap_err().contains("gradient"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Bohr in, angstrom out. Getting this backwards would scale every

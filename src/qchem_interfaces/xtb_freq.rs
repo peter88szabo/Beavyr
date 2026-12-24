@@ -26,7 +26,7 @@ use crate::spectrum::broadening::{format_spectrum_dat, format_spectrum_sticks, B
 use crate::spectrum::plot::{draw_spectrum, SpectrumAxis};
 use crate::trajectory::{PlaybackMode, TrajectoryFrame, TrajectoryState};
 
-use super::hessian_file::{parse_turbomole_gradient, parse_turbomole_hessian, parse_vibspectrum};
+use super::hessian_file::{parse_turbomole_hessian, parse_vibspectrum};
 use super::method::MethodConfig;
 use super::method_ui::method_config_ui;
 use super::program::QcProgram;
@@ -560,6 +560,7 @@ pub(crate) fn run_hess_cancellable(
                 cmd.arg("--uhf").arg(uhf.to_string());
             }
             if need_gradient {
+                super::xtbrun::clear_gradient(&workdir.join("gradient"))?;
                 cmd.arg("--grad");
             }
             // The parametrisation, and the thread count. xTB has no memory
@@ -811,9 +812,10 @@ pub(crate) fn run_hess_cancellable(
     let vib_lines = parse_vibspectrum(&vibspectrum_text)?;
 
     let gradient_bohr = if need_gradient {
-        let text = fs::read_to_string(workdir.join("gradient"))
-            .map_err(|_| "xTB did not write a gradient file".to_string())?;
-        Some(parse_turbomole_gradient(&text, atoms.len())?)
+        Some(super::xtbrun::parse_xtb_grad(
+            &workdir.join("gradient"),
+            atoms.len(),
+        )?)
     } else {
         None
     };

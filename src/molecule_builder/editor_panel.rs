@@ -884,15 +884,12 @@ fn footer(
                 egui::Button::new("Clean up geometry"),
             )
             .on_hover_text(
-                "Optimise the whole structure with DREIDING. Dummy atoms are removed first; changes can be undone.",
+                "Optimise unfrozen atoms with DREIDING. Dummy atoms are kept. Open sites follow their centre. Freezing a site also fixes its centre. Undo restores the original geometry.",
             )
             .clicked()
         {
             zmat.cleanup_report = None;
-            match crate::calculation_geometry::prepare_display(ui.ctx(), mol) {
-                Ok(()) => zmat.cleanup.start(mol),
-                Err(error) => zmat.cleanup_report = Some(Err(error)),
-            }
+            zmat.cleanup.start(mol, &zmat.selection);
         }
     });
     ui.horizontal(|ui| {
@@ -1285,7 +1282,7 @@ fn perform_mutation(
             ))
         }
         Action::Cleanup => {
-            let preview = zmat.cleanup.accepted(mol)?;
+            let preview = zmat.cleanup.accepted(mol, &zmat.selection)?;
             mol.set_pos(preview.positions);
             mol.recompute_bonds(settings.bond_thresh_scale, settings.hbond_cutoff);
             let report = preview.report;

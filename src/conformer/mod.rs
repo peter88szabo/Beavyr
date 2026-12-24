@@ -303,17 +303,17 @@ pub struct Conformer {
     pub population_fraction: f64,
     /// Absolute energy on the surface that ranked this conformer, in Hartree.
     ///
-    /// `None` where no such number is honest: a DREIDING energy is a force-field value with no
-    /// absolute meaning, and conformers left unrefined after an xTB re-rank carry a DREIDING
-    /// energy that cannot be put next to the GFN2 ones. Kept so the command-line tools can print
-    /// an energy that can be compared across separate runs on the same level.
+    /// DREIDING has no comparable absolute electronic energy.
     pub energy_hartree: Option<f64>,
 }
 
 /// A finished search.
 #[derive(Debug, Clone)]
 pub struct ConformerOutcome {
+    /// Only conformers comparable on a single energy surface, lowest first.
     pub conformers: Vec<Conformer>,
+    /// Original geometries outside the GFN2 ranking, retained for viewing.
+    pub unranked: Vec<refine::Unranked>,
     /// Rotatable bonds the search detected and sampled.
     pub rotors: usize,
     /// Rings whose pucker the search sampled, five- and six-membered.
@@ -344,10 +344,7 @@ pub struct ConformerOutcome {
     /// How many coordinates were held fixed. Non-zero means these are transition-state
     /// conformers, whose energies are saddle-point energies rather than minima.
     pub constrained: usize,
-    /// Set once the leading conformers have been re-optimised and re-ranked with GFN2.
-    ///
-    /// When set, the energies of the refined conformers are GFN2 and any beyond the refinement
-    /// cap are still DREIDING -- so the list is honestly mixed, and says so.
+    /// True when all ranked energies and populations use converged GFN2 minima.
     pub refined_with_xtb: bool,
 }
 
@@ -439,6 +436,7 @@ fn single_conformer(
         atoms: atoms.to_vec(),
         radical_warning: topology.radical_warning(),
         refined_with_xtb: false,
+        unranked: Vec::new(),
     })
 }
 
@@ -457,13 +455,21 @@ fn nothing_to_rotate(topology: &DreidingTopology) -> ConformerError {
     }
 }
 
-/// Where an external engine's per-worker scratch directories go.
-///
-/// Under the same scratch root the optimizer panel uses, and named by process, so a crashed run
-/// leaves something identifiable rather than files scattered in the working directory.
-fn external_scratch() -> std::path::PathBuf {
-    crate::qchem_interfaces::xtb_optimize::xtb_scratch_dir()
-        .join(format!("conformer_search_{}", std::process::id()))
+/// Worker numbers start at zero in each search, so even searches in the
+/// same process need separate roots for xTB's fixed filenames.
+struct ExternalScratch(std::path::PathBuf);
+
+impl ExternalScratch {
+    fn new() -> Result<Self, String> {
+        use crate::qchem_interfaces::xtb_optimize::{create_xtb_run_dir, xtb_scratch_dir};
+        create_xtb_run_dir(&xtb_scratch_dir()).map(Self)
+    }
+}
+
+impl Drop for ExternalScratch {
+    fn drop(&mut self) {
+        crate::qchem_interfaces::xtb_optimize::discard_xtb_run_dir(&self.0);
+    }
 }
 
 /// The worker count a request resolves to: never more than the machine has, never fewer than one.
@@ -583,6 +589,7 @@ fn assemble(
         constrained: 0,
         radical_warning: None,
         refined_with_xtb: false,
+        unranked: Vec::new(),
         best_found_in_generation: result
             .conformers
             .iter()
@@ -605,6 +612,8 @@ pub struct ConformerRun {
     refine_task: Option<Task<Result<(ConformerOutcome, refine::Refinement), String>>>,
     /// What the last refinement did, or why it could not run.
     pub refinement: Option<Result<refine::Refinement, String>>,
+    // Search settings can be edited while inspecting the previous results.
+    search_charge_and_multiplicity: (i32, i32),
     /// The xTB executable path, as the user is editing it.
     ///
     /// Seeded from the same configuration file the Geometry Optimization panel uses, so a path
@@ -645,6 +654,7 @@ impl Default for ConformerRun {
             task: None,
             refine_task: None,
             refinement: None,
+            search_charge_and_multiplicity: (0, 1),
             // Read once at startup, as the optimizer panel does with its own paths.
             xtb_path: crate::qchem_interfaces::config::load_path(
                 crate::qchem_interfaces::program::QcProgram::Xtb,
@@ -732,25 +742,18 @@ impl ConformerRun {
         let Some(outcome) = self.outcome.clone() else {
             return;
         };
+        if outcome.refined_with_xtb {
+            return;
+        }
         self.refinement = None;
         let take = self.refine_top.max(1);
+        let (charge, multiplicity) = self.search_charge_and_multiplicity;
 
-        let scratch = crate::qchem_interfaces::xtb_optimize::xtb_scratch_dir()
-            .join(format!("conformers_{}", std::process::id()));
         self.refine_task = Some(AsyncComputeTaskPool::get().spawn(async move {
             let mut outcome = outcome;
-            match refine::refine_with_xtb(&mut outcome, &binary, &scratch, 0, 1, take) {
-                Ok(report) => {
-                    // The scratch tree holds one directory per conformer and is of no further
-                    // use once the energies are read back.
-                    let _ = std::fs::remove_dir_all(&scratch);
-                    Ok((outcome, report))
-                }
-                Err(e) => {
-                    let _ = std::fs::remove_dir_all(&scratch);
-                    Err(e.to_string())
-                }
-            }
+            let report = refine::rerank(&mut outcome, &binary, charge, multiplicity, take)
+                .map_err(|error| error.to_string())?;
+            Ok((outcome, report))
         }));
     }
 
@@ -760,9 +763,11 @@ impl ConformerRun {
 
     /// Starts a search on a background task, so a long one cannot stall the interface.
     pub fn start(&mut self, mol: &Molecule) {
-        if self.is_running() {
+        if self.is_running() || self.is_refining() {
             return;
         }
+        self.refinement = None;
+        self.search_charge_and_multiplicity = (self.settings.charge, self.settings.multiplicity);
         self.error = None;
         self.outcome = None;
         self.previewing = None;

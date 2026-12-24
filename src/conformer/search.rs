@@ -89,6 +89,10 @@ pub fn search(
     // steps and each attempt on a small molecule is milliseconds.
     // Resolved once, so the report cannot claim a different number from the one used.
     let workers = resolve_workers(settings.ncore);
+    let scratch = (settings.engine != SearchEngine::Dreiding)
+        .then(ExternalScratch::new)
+        .transpose()
+        .map_err(ConformerError::Search)?;
 
     let mut population = population_size;
     let mut last_error;
@@ -123,7 +127,10 @@ pub fn search(
                     &settings,
                     topology.as_ref(),
                     &atoms,
-                    external_scratch().join(format!("worker_{slot:03}")),
+                    scratch
+                        .as_ref()
+                        .map(|dir| dir.0.join(format!("worker_{slot:03}")))
+                        .unwrap_or_default(),
                 )
             },
             options,

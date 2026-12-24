@@ -188,7 +188,7 @@ fn panel_body(
         .flatten();
 
     let have_engine = engine_binary.is_none() || resolved_binary.is_some();
-    let can_run = !run.is_running() && !mol.atoms.is_empty() && have_engine;
+    let can_run = !run.is_running() && !run.is_refining() && !mol.atoms.is_empty() && have_engine;
     if ui
         .add_enabled(
             can_run,
@@ -831,12 +831,31 @@ fn refinement_row(ui: &mut egui::Ui, run: &mut ConformerRun, outcome: &Conformer
     ui.separator();
     ui.add_space(6.0);
 
+    if outcome.refined_with_xtb {
+        if let Some(Ok(report)) = &run.refinement {
+            ui.small(format!(
+                "GFN2-xTB ranked {} structures in {} xTB calls. {} changed rank.",
+                report.refined, report.xtb_calls, report.reordered
+            ));
+        }
+        if !outcome.unranked.is_empty() {
+            ui.colored_label(
+                egui::Color32::from_rgb(230, 170, 90),
+                format!(
+                    "Populations use only converged GFN2 structures. Unranked geometries below are excluded ({} of {}).",
+                    outcome.unranked.len(),
+                    outcome.conformers.len() + outcome.unranked.len(),
+                ),
+            );
+        }
+        return;
+    }
     let resolved = resolve_xtb(&run.xtb_path);
     let available = outcome.conformers.len();
     ui.horizontal(|ui| {
         ui.label("Re-rank the lowest");
         ui.add_enabled(
-            !run.is_refining() && !outcome.refined_with_xtb,
+            !run.is_refining(),
             egui::DragValue::new(&mut run.refine_top).range(1..=available.max(1)),
         )
         .on_hover_text(
@@ -846,10 +865,7 @@ fn refinement_row(ui: &mut egui::Ui, run: &mut ConformerRun, outcome: &Conformer
         );
         ui.label(format!("of {available}"));
         if ui
-            .add_enabled(
-                !run.is_refining() && !outcome.refined_with_xtb,
-                egui::Button::new("All"),
-            )
+            .add_enabled(!run.is_refining(), egui::Button::new("All"))
             .clicked_once()
         {
             run.refine_top = available.max(1);
@@ -858,7 +874,7 @@ fn refinement_row(ui: &mut egui::Ui, run: &mut ConformerRun, outcome: &Conformer
 
     ui.horizontal(|ui| {
         let count = available.min(run.refine_top.max(1));
-        let can_refine = resolved.is_ok() && !run.is_refining() && !outcome.refined_with_xtb;
+        let can_refine = resolved.is_ok() && !run.is_refining();
         if ui
             .add_enabled(
                 can_refine,
@@ -888,70 +904,66 @@ fn refinement_row(ui: &mut egui::Ui, run: &mut ConformerRun, outcome: &Conformer
         program_path_row(ui, run.is_refining(), QcProgram::Xtb, &mut run.xtb_path);
     }
 
-    match &run.refinement {
-        Some(Ok(report)) => {
-            ui.label(
-                egui::RichText::new(format!(
-                    "Re-ranked {} conformer{} with {} xTB calls; {} changed place{}.",
-                    report.refined,
-                    if report.refined == 1 { "" } else { "s" },
-                    report.xtb_calls,
-                    report.reordered,
-                    if report.reordered == 1 { "" } else { "s" }
-                ))
-                .small(),
-            );
+    if let Some(Err(problem)) = &run.refinement {
+        ui.colored_label(
+            egui::Color32::from_rgb(220, 120, 90),
+            egui::RichText::new(format!(
+                "xTB re-ranking failed. Showing the original results. {problem}"
+            ))
+            .small(),
+        );
+    }
+}
 
-            // The retry is a different energy surface. Saying so is the whole
-            // point: a force-field total is not comparable with a GFN2 one, so
-            // wherever these conformers landed in the ranking means nothing,
-            // and a number that looks ordinary is the easiest kind to trust by
-            // mistake.
-            if !report.fell_back.is_empty() {
-                let places: Vec<String> = report
-                    .fell_back
-                    .iter()
-                    .map(|index| (index + 1).to_string())
-                    .collect();
-                ui.colored_label(
-                    egui::Color32::from_rgb(230, 170, 90),
-                    egui::RichText::new(format!(
-                        "\u{26a0} Conformer{} {} did not converge with the method asked for. \
-                         xTB retried {} with the GFN-FF force field, so {} energ{} are from a \
-                         different surface and {} place in this ranking is not meaningful.",
-                        if places.len() == 1 { "" } else { "s" },
-                        places.join(", "),
-                        if places.len() == 1 { "it" } else { "them" },
-                        if places.len() == 1 { "its" } else { "their" },
-                        if places.len() == 1 { "y" } else { "ies" },
-                        if places.len() == 1 { "its" } else { "their" },
-                    ))
-                    .small(),
-                );
-            }
+enum ResultRow<'a> {
+    Ranked(&'a super::Conformer),
+    Unranked(&'a super::refine::Unranked),
+}
+
+fn result_rows(outcome: &ConformerOutcome) -> impl Iterator<Item = ResultRow<'_>> {
+    outcome
+        .conformers
+        .iter()
+        .map(ResultRow::Ranked)
+        .chain(outcome.unranked.iter().map(ResultRow::Unranked))
+}
+
+impl ResultRow<'_> {
+    fn positions(&self) -> &[f64] {
+        match self {
+            Self::Ranked(c) => &c.positions_angstrom,
+            Self::Unranked(c) => &c.positions_angstrom,
         }
-        Some(Err(problem)) => {
-            ui.colored_label(
-                egui::Color32::from_rgb(220, 120, 90),
-                egui::RichText::new(format!("xTB re-ranking failed: {problem}")).small(),
-            );
-        }
-        None => {}
     }
 
-    if let Some(Ok(report)) = &run.refinement {
-        if outcome.refined_with_xtb && report.refined < outcome.conformers.len() {
-            // The list is honestly mixed, so say so rather than let the numbers look comparable.
-            ui.label(
-                egui::RichText::new(format!(
-                    "The first {} energies are GFN2; the remaining {} are still DREIDING and are \
-                     only placed after them.",
-                    report.refined,
-                    outcome.conformers.len() - report.refined
-                ))
-                .small()
-                .weak(),
-            );
+    fn metadata(
+        &self,
+        index: usize,
+        outcome: &ConformerOutcome,
+    ) -> crate::trajectory_data::Metadata {
+        use crate::trajectory_data::Metadata;
+        match self {
+            Self::Ranked(c) => Metadata::energy(
+                c.relative_energy_kcal / crate::forcefield::dreiding::objective::HARTREE_TO_KCAL,
+                true,
+                format!(
+                    "conformer {} of {}{}   relative_energy_kcal={:.10}   population = {:.2} %",
+                    index + 1,
+                    outcome.conformers.len(),
+                    if outcome.refined_with_xtb {
+                        "   level=GFN2-xTB"
+                    } else {
+                        ""
+                    },
+                    c.relative_energy_kcal,
+                    c.population_fraction * 100.0,
+                ),
+            ),
+            Self::Unranked(c) => Metadata::comment(format!(
+                "Unranked original conformer {} ({})",
+                c.original_rank,
+                c.reason.label()
+            )),
         }
     }
 }
@@ -963,13 +975,13 @@ fn load_as_trajectory(
     traj: &mut TrajectoryState,
     settings: &MolSettings,
 ) {
-    traj.frames = outcome
-        .conformers
-        .iter()
-        .map(|conformer| TrajectoryFrame { metadata: crate::trajectory_data::Metadata::energy(conformer.relative_energy_kcal / 627.5094740631, true, format!("Conformer relative_energy_kcal={:.10}", conformer.relative_energy_kcal)),
+    traj.frames = result_rows(outcome)
+        .enumerate()
+        .map(|(index, row)| TrajectoryFrame {
+            metadata: row.metadata(index, outcome),
             atoms: outcome.atoms.clone(),
-            pos: conformer
-                .positions_angstrom
+            pos: row
+                .positions()
                 .chunks_exact(3)
                 .map(|c| Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32))
                 .collect(),
@@ -995,7 +1007,7 @@ fn load_as_trajectory(
     }
 }
 
-/// Writes one XYZ frame per conformer, with the relative energy on each comment line.
+/// Writes ranked structures first, followed by any excluded search geometries.
 fn save_trajectory(ctx: &egui::Context, outcome: &ConformerOutcome) {
     let dialog = rfd::FileDialog::new()
         .set_file_name("conformers.xyz")
@@ -1004,32 +1016,31 @@ fn save_trajectory(ctx: &egui::Context, outcome: &ConformerOutcome) {
         return;
     };
 
-    let mut text = String::new();
-    for (index, conformer) in outcome.conformers.iter().enumerate() {
-        text += &format!("{}\n", outcome.atoms.len());
-        // The comment line carries the energy, so the file is still meaningful on its own.
-        text += &format!(
-            "conformer {} of {}   dE = {:.3} kcal/mol   population = {:.2} %\n",
-            index + 1,
-            outcome.conformers.len(),
-            conformer.relative_energy_kcal,
-            conformer.population_fraction * 100.0
+    if let Err(error) = std::fs::write(&path, conformer_xyz(outcome)) {
+        crate::runtime_warning::push(
+            ctx,
+            "Cannot save conformers",
+            &format!("{}: {error}", path.display()),
         );
-        for (symbol, xyz) in outcome
-            .atoms
-            .iter()
-            .zip(conformer.positions_angstrom.chunks_exact(3))
-        {
-            text += &format!(
-                "{:<3} {:>14.8} {:>14.8} {:>14.8}\n",
+    }
+}
+
+fn conformer_xyz(outcome: &ConformerOutcome) -> String {
+    use std::fmt::Write;
+    let mut text = String::new();
+    for (index, row) in result_rows(outcome).enumerate() {
+        let metadata = row.metadata(index, outcome);
+        writeln!(text, "{}\n{}", outcome.atoms.len(), metadata.comment).unwrap();
+        for (symbol, xyz) in outcome.atoms.iter().zip(row.positions().as_chunks::<3>().0) {
+            writeln!(
+                text,
+                "{:<3} {:>14.8} {:>14.8} {:>14.8}",
                 symbol, xyz[0], xyz[1], xyz[2]
-            );
+            )
+            .unwrap();
         }
     }
-
-    if let Err(error) = std::fs::write(&path, text) {
-        crate::runtime_warning::push(ctx, "Cannot save conformers", &format!("{}: {error}", path.display()));
-    }
+    text
 }
 
 #[cfg(test)]
@@ -1068,7 +1079,41 @@ mod tests {
             best_found_in_generation: 3,
             radical_warning: None,
             refined_with_xtb: false,
+            unranked: Vec::new(),
             atoms: vec!["C".into(), "H".into()],
+        }
+    }
+
+    #[test]
+    fn excluded_geometries_remain_viewable_without_population_or_energy_metadata() {
+        use crate::conformer::refine::{Exclusion, Unranked};
+        let mut outcome = outcome();
+        outcome.refined_with_xtb = true;
+        outcome.unranked.push(Unranked {
+            original_rank: 3,
+            positions_angstrom: vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.1],
+            reason: Exclusion::ForceFieldRetry,
+        });
+        let mut traj = TrajectoryState::default();
+        load_as_trajectory(
+            &outcome,
+            &mut Molecule::empty(),
+            &mut traj,
+            &MolSettings::default(),
+        );
+        let xyz = conformer_xyz(&outcome);
+        let saved = crate::trajectory::parse_multi_xyz(&xyz).unwrap();
+        for frames in [&traj.frames, &saved] {
+            assert_eq!(frames.len(), 3);
+            assert!(frames[1].metadata.energy_hartree.is_some());
+            assert!(frames[1].metadata.energy_is_relative);
+            assert!(frames[1].metadata.comment.contains("level=GFN2-xTB"));
+            assert!(frames[1].metadata.comment.contains("population"));
+            let last = &frames[2];
+            assert_eq!(last.metadata.energy_hartree, None);
+            assert!(last.metadata.comment.contains("GFN-FF fallback"));
+            assert!(!last.metadata.comment.contains("population"));
+            assert_eq!(last.pos[1], Vec3::new(0.0, 0.0, 1.1));
         }
     }
 

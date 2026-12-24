@@ -80,33 +80,30 @@ pub fn run(argv: &[String]) -> Result<(), String> {
 
     let mut level_label = level.to_string();
     if let Some(xtb) = rerank_xtb {
-        let scratch = crate::qchem_interfaces::xtb_optimize::xtb_scratch_dir()
-            .join(format!("headless_rerank_{}", std::process::id()));
-        let refinement = crate::conformer::refine::refine_with_xtb(
-            &mut outcome,
-            &xtb,
-            &scratch,
-            charge,
-            multiplicity,
-            rerank,
-        )
-        .map_err(|e| format!("re-ranking with GFN2-xTB failed: {e}"))?;
-        crate::qchem_interfaces::xtb_optimize::discard_xtb_run_dir(&scratch);
+        let refinement =
+            crate::conformer::refine::rerank(&mut outcome, &xtb, charge, multiplicity, rerank)
+                .map_err(|e| format!("re-ranking with GFN2-xTB failed: {e}"))?;
         println!(
             "  re-ranked     {} conformers with GFN2-xTB ({} xTB calls, {} changed place)",
             refinement.refined, refinement.xtb_calls, refinement.reordered
         );
-        if !refinement.fell_back.is_empty() {
-            println!(
-                "  warning       {} conformer(s) fell back to the force field during re-ranking; \
-                 their energies are not GFN2",
-                refinement.fell_back.len()
-            );
-        }
-        if outcome.conformers.len() > refinement.refined {
-            // Only the refined ones have GFN2 energies; the rest would be mixed in misleadingly.
-            outcome.conformers.truncate(refinement.refined);
-            println!("  note          only the {} re-ranked conformers are written", refinement.refined);
+        if !outcome.unranked.is_empty() {
+            use crate::conformer::refine::Exclusion;
+            println!("  excluded      {} original geometries omitted from ranking, populations and output", outcome.unranked.len());
+            for reason in [
+                Exclusion::OutsideLimit,
+                Exclusion::ForceFieldRetry,
+                Exclusion::Unconverged,
+            ] {
+                let count = outcome
+                    .unranked
+                    .iter()
+                    .filter(|c| c.reason == reason)
+                    .count();
+                if count > 0 {
+                    println!("                {count} ({})", reason.label());
+                }
+            }
         }
         level_label = "GFN2-xTB".to_string();
     }

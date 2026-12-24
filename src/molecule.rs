@@ -271,110 +271,93 @@ fn grid_cell(p: Vec3, cell_size: f32) -> (i32, i32, i32) {
 
 // ---- Parsers (Ångström) ----
 
+fn xyz_row(line: &str) -> Option<(&str, [f64; 3])> {
+    let mut fields = line.split_whitespace();
+    let symbol = fields.next()?;
+    let mut xyz = [0.0_f64; 3];
+    for value in &mut xyz {
+        *value = fields.next()?.parse().ok()?;
+        if !value.is_finite() {
+            return None;
+        }
+    }
+    Some((symbol, xyz))
+}
+
+/// A counted XYZ frame has a physical comment line, which may be blank or
+/// look exactly like an atom. Accept an omitted comment only when counting
+/// the first row as an atom lands on EOF or the next frame's count.
+pub(crate) fn xyz_comment<'a>(
+    lines: &mut std::iter::Peekable<std::iter::Enumerate<std::str::Lines<'a>>>,
+    count: usize,
+) -> &'a str {
+    let Some(&(_, first)) = lines.peek() else {
+        return "";
+    };
+    if count > 0
+        && xyz_row(first).is_some_and(|(symbol, _)| {
+            is_dummy(symbol)
+                || symbol.eq_ignore_ascii_case("D")
+                || symbol.eq_ignore_ascii_case("T")
+                || ELEMENT_SYMBOLS
+                    .iter()
+                    .any(|s| s.eq_ignore_ascii_case(symbol))
+        })
+    {
+        let boundary = lines
+            .clone()
+            .filter(|(_, l)| !l.trim().is_empty())
+            .nth(count);
+        if boundary.is_none_or(|(_, line)| line.trim().parse::<usize>().is_ok()) {
+            return "";
+        }
+    }
+    lines.next();
+    first
+}
+
 pub fn parse_xyz_angstrom(xyz: &str) -> (usize, Vec<String>, Vec<Vec<f64>>) {
-    let mut lines: Vec<&str> = xyz.lines().filter(|l| !l.trim().is_empty()).collect();
-    if !lines.is_empty() {
-        let first_parts: Vec<&str> = lines[0].split_whitespace().collect();
-        if first_parts.len() == 1 && first_parts[0].parse::<usize>().is_ok() {
-            // Support standard XYZ header: atom count + comment line.
-            lines.remove(0);
-            if !lines.is_empty() {
-                let second_parts: Vec<&str> = lines[0].split_whitespace().collect();
-                if second_parts.len() < 4 {
-                    lines.remove(0);
-                }
-            }
-        }
-    }
-    let n = lines.len();
-    let mut atoms = Vec::new();
-    let mut qxyz = Vec::with_capacity(n);
-
-    for line in lines {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() < 4 {
-            continue;
-        }
-        let atom = parts[0].to_string();
-        let Ok(x) = parts[1].parse::<f64>() else {
-            continue;
-        };
-        let Ok(y) = parts[2].parse::<f64>() else {
-            continue;
-        };
-        let Ok(z) = parts[3].parse::<f64>() else {
-            continue;
-        };
-        atoms.push(atom);
-        qxyz.push(vec![x, y, z]);
-    }
-
-    (n, atoms, qxyz)
+    let (atoms, coords, _) = parse_xyz_first_frame_angstrom(xyz);
+    (atoms.len(), atoms, coords)
 }
 
 /// Parse only the first XYZ frame (Å). Returns (atoms, coords, extra_frames).
 pub fn parse_xyz_first_frame_angstrom(xyz: &str) -> (Vec<String>, Vec<Vec<f64>>, bool) {
-    let lines: Vec<&str> = xyz.lines().filter(|l| !l.trim().is_empty()).collect();
-    if lines.is_empty() {
-        return (Vec::new(), Vec::new(), false);
-    }
-
-    let first_parts: Vec<&str> = lines[0].split_whitespace().collect();
-    let has_count = first_parts.len() == 1 && first_parts[0].parse::<usize>().is_ok();
-    if !has_count {
-        let (_n, atoms, coords) = parse_xyz_angstrom(xyz);
-        return (atoms, coords, false);
-    }
-
-    let count = first_parts[0].parse::<usize>().unwrap_or(0);
-    let mut idx = 1;
-    if idx < lines.len() {
-        let second_parts: Vec<&str> = lines[idx].split_whitespace().collect();
-        if second_parts.len() < 4 {
-            idx += 1;
-        }
+    let mut lines = xyz.lines().enumerate().peekable();
+    while lines.next_if(|(_, line)| line.trim().is_empty()).is_some() {}
+    let count = lines
+        .peek()
+        .and_then(|(_, line)| line.trim().parse::<usize>().ok());
+    if let Some(count) = count {
+        lines.next();
+        xyz_comment(&mut lines, count);
     }
 
     let mut atoms = Vec::new();
-    let mut qxyz = Vec::new();
-    let mut consumed = idx;
-    for line in lines.iter().skip(idx) {
-        consumed += 1;
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() < 4 {
-            continue;
-        }
-        let atom = parts[0].to_string();
-        let Ok(x) = parts[1].parse::<f64>() else {
-            continue;
-        };
-        let Ok(y) = parts[2].parse::<f64>() else {
-            continue;
-        };
-        let Ok(z) = parts[3].parse::<f64>() else {
-            continue;
-        };
-        atoms.push(atom);
-        qxyz.push(vec![x, y, z]);
-        if atoms.len() >= count {
-            break;
+    let mut coords = Vec::new();
+    let mut rows = lines.filter(|(_, line)| !line.trim().is_empty());
+    for (_, line) in rows.by_ref().take(count.unwrap_or(usize::MAX)) {
+        if let Some((symbol, xyz)) = xyz_row(line) {
+            atoms.push(symbol.to_owned());
+            coords.push(xyz.to_vec());
+        } else if count.is_some() {
+            // Never fill a malformed frame with atoms from the next one.
+            return Default::default();
         }
     }
-
-    let extra_frames = lines.iter().skip(consumed).any(|l| !l.trim().is_empty());
-
-    (atoms, qxyz, extra_frames)
+    if count.is_some_and(|n| atoms.len() != n) {
+        return Default::default();
+    }
+    (atoms, coords, rows.next().is_some())
 }
 
-/// Covalent radii in Å (no Bohr conversion anymore)
 /// The placeholder element: not an atom, a position.
 ///
 /// A dummy marks a point in space so a fragment can be built against it -- the
 /// centre of a cyclopentadienyl ring, so the ring bonds to a metal through its
 /// centroid rather than through one carbon. It is scaffolding, and it never
 /// reaches a quantum-chemistry program: every writer that produces calculation
-/// input strips it, and cleaning up the geometry removes it from the structure
-/// for good.
+/// input strips it. Builder cleanup works on a copy and keeps the placeholder.
 pub const DUMMY_SYMBOL: &str = "X";
 
 /// Whether this symbol names a dummy rather than an element.
@@ -718,6 +701,86 @@ mod tests {
         let mol = Molecule::from_xyz("");
         assert!(mol.atoms.is_empty());
         assert!(mol.pos.is_empty());
+    }
+
+    #[test]
+    fn xyz_counted_comments_never_displace_the_last_atom() {
+        for comment in [
+            "0 1 2 3",
+            "-84.2 1.25 0 8",
+            "Frame 1 2 3",
+            "Energy -4.25 2 3",
+            "C 1 2 3",
+            "X 0 0 0",
+            "2",
+            "",
+        ] {
+            let text = format!("\n2\r\n{comment}\r\nFe 0 1 0\r\nCl 2.5 0 0\r\n");
+            let (n, atoms, coords) = parse_xyz_angstrom(&text);
+            assert_eq!(n, 2, "{comment:?}");
+            assert_eq!(atoms, ["Fe", "Cl"], "{comment:?}");
+            assert_eq!(coords[1], [2.5, 0.0, 0.0]);
+            let (first_atoms, first_coords, more) = parse_xyz_first_frame_angstrom(&text);
+            assert!(!more);
+            assert_eq!((atoms, coords), (first_atoms, first_coords));
+            let frames = crate::trajectory::parse_multi_xyz(&text).unwrap();
+            assert_eq!(frames.len(), 1);
+            assert_eq!(frames[0].atoms, ["Fe", "Cl"]);
+            assert_eq!(frames[0].metadata.comment, comment);
+            assert_eq!(frames[0].pos[1], Vec3::new(2.5, 0.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn xyz_comments_and_omitted_comments_are_decided_per_frame() {
+        let text = concat!(
+            "2\nX 1 0 0\nFe 0 0 0\n\n",
+            "2\nC 9 8 7\nX 2 0 0\nFe 1 0 0\n",
+            "2\n\nX 3 0 0\nFe 2 0 0\n",
+            "2\nEnergy: -4.25 2 3\nX 4 0 0\nFe 3 0 0\n",
+            "2\nX 5 0 0\nFe 4 0 0\n"
+        );
+        let frames = crate::trajectory::parse_multi_xyz(text).unwrap();
+        assert_eq!(frames.len(), 5);
+        for (i, frame) in frames.iter().enumerate() {
+            assert_eq!(frame.atoms, ["X", "Fe"]);
+            assert_eq!(frame.pos[0].x, (i + 1) as f32);
+        }
+        assert_eq!(frames[1].metadata.comment, "C 9 8 7");
+        assert_eq!(frames[3].metadata.comment, "Energy: -4.25 2 3");
+        assert_eq!(frames[3].metadata.energy_hartree, Some(-4.25));
+        let (atoms, coords, more) = parse_xyz_first_frame_angstrom(text);
+        assert!(more);
+        assert_eq!(atoms, ["X", "Fe"]);
+        assert_eq!(coords.len(), 2);
+        assert_eq!(parse_xyz_angstrom(text), (2, atoms, coords));
+    }
+
+    #[test]
+    fn xyz_truncated_frame_cannot_be_filled_with_numeric_metadata() {
+        let huge = format!("{}\n\nH 0 0 0\n", usize::MAX);
+        assert!(crate::trajectory::parse_multi_xyz(&huge).is_err());
+        assert!(parse_xyz_angstrom(&huge).1.is_empty());
+        for text in [
+            "2\n0 1 2 3\nHe 0 0 0\n",
+            "2\nFrame 1 2 3\nH 0 1 2\n",
+            "2\n\nHe 0 0 0\n",
+        ] {
+            assert!(crate::trajectory::parse_multi_xyz(text).is_err());
+            assert!(parse_xyz_first_frame_angstrom(text).0.is_empty());
+            assert!(parse_xyz_angstrom(text).1.is_empty());
+        }
+    }
+
+    #[test]
+    fn xyz_headerless_fragments_and_count_only_files_keep_the_first_atom() {
+        for header in ["", "2\n", "2\n\n"] {
+            let xyz = format!("{header}fe -0.5 1.2e-8 1.1\nXx 0 0 0\n");
+            let (n, atoms, positions) = parse_xyz_angstrom(&xyz);
+            assert_eq!(n, 2);
+            assert_eq!(atoms, ["fe", "Xx"]);
+            assert_eq!(positions[0], [-0.5, 1.2e-8, 1.1]);
+        }
     }
 
     fn syms(list: &[&str]) -> Vec<String> {

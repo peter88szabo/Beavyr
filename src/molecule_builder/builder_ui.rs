@@ -2567,85 +2567,23 @@ pub fn draw_builder_highlights(
     }
 }
 
-/// Relaxes `mol` in place, returning a one-line report or the reason it could not.
+/// Exercise the same relaxation as the background cleanup job.
 #[cfg(test)]
 fn run_cleanup(mol: &mut Molecule, settings: &mut MolSettings) -> Result<String, String> {
-    use crate::forcefield::dreiding::objective::{cleanup_options, relax_angstrom};
-    use crate::forcefield::dreiding::DreidingTopology;
+    use super::cleanup::{relax, Scope};
 
-    // Cleaning up the geometry is where the scaffolding comes down. A dummy
-    // marks a place to build against; once the structure is built it has no
-    // business in it, DREIDING has no type for it, and leaving it would carry
-    // it into every later calculation. So it is removed from the structure,
-    // not merely hidden from the force field.
-    //
-    // All of it happens on a copy, and the structure on screen is replaced
-    // only once the relaxation has succeeded. Stripping the dummies and
-    // clearing the bonds in place, before the steps that can fail, meant a
-    // failed cleanup left the structure with its dummies gone and no bonds
-    // at all -- every atom then reported as unbonded.
-    let mut work = mol.clone();
-    let dummies_removed = crate::molecule::dummy_count(&work.atoms);
-    if dummies_removed > 0 {
-        let (atoms, positions) = crate::molecule::without_dummies(&work.atoms, &work.pos);
-        work.atoms = atoms;
-        work.pos = positions;
-        work.bonds.clear();
-        work.hydrogen_bonds.clear();
-    }
-
-    // Perceived at the standard threshold rather than at whatever the viewport is set to: a
-    // generous display setting bonds atoms that are merely close, which mistypes every atom and
-    // would return a confidently wrong geometry. The builder's own calls use a loose threshold
-    // for display, so this cannot simply reuse `mol.bonds`.
-    let mut perceived = work.clone();
-    perceived.recompute_bonds(1.2, 2.5);
-
-    let topology = DreidingTopology::build(&perceived).map_err(|e| e.to_string())?;
-    let start: Vec<f64> = work
-        .pos
-        .iter()
-        .flat_map(|p| [p.x as f64, p.y as f64, p.z as f64])
-        .collect();
-
-    let (relaxed, report) =
-        relax_angstrom(&topology, &start, cleanup_options()).map_err(|e| e.to_string())?;
-
-    work.set_pos(
-        relaxed
-            .chunks_exact(3)
-            .map(|c| Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32))
-            .collect(),
-    );
-    work.recompute_bonds(settings.bond_thresh_scale, settings.hbond_cutoff);
-    *mol = work;
+    let preview = relax(
+        mol,
+        &super::selection::Selection::default(),
+        Scope::Whole,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .map_err(|error| error.to_string())?;
+    mol.set_pos(preview.positions);
+    mol.recompute_bonds(settings.bond_thresh_scale, settings.hbond_cutoff);
     settings.geometry_dirty = true;
     settings.bond_topology_dirty = true;
-
-    let dropped = report.initial_energy - report.final_energy;
-    // A radical's geometry comes back looking perfectly reasonable with the bond lengths at the
-    // radical centre quietly wrong, so the caveat travels with the result.
-    let radical = topology
-        .radical_warning()
-        .map(|warning| format!(" {warning}"))
-        .unwrap_or_default();
-    Ok(format!(
-        "Cleaned up in {} cycles: energy fell {dropped:.1} kcal/mol to {:.1}, largest remaining \
-         force {:.2} kcal/mol/Å.{}",
-        report.cycles,
-        report.final_energy,
-        report.max_force,
-        if report.converged {
-            ""
-        } else {
-            " Stopped before converging -- run it again, or hand it to an optimiser."
-        }
-    ) + &radical
-        + &match dummies_removed {
-            0 => String::new(),
-            1 => " One dummy atom was removed.".to_string(),
-            n => format!(" {n} dummy atoms were removed."),
-        })
+    Ok(preview.report)
 }
 
 /// Empty the display, after the user has confirmed it.
@@ -6712,7 +6650,7 @@ mod zmat_edit_tests {
         assert!(before_angle > 110.0, "the test angle was not actually distorted");
 
         let report = run_cleanup(&mut mol, &mut settings).expect("water is cleanable");
-        assert!(report.contains("Cleaned up"), "{report}");
+        assert!(report.contains("cycles"), "{report}");
 
         // DREIDING's Table I: O_3 0.660 + H 0.330 - 0.01, and 104.51 degrees.
         let after_oh = (mol.pos[1] - mol.pos[0]).length();

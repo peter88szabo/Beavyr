@@ -102,13 +102,9 @@ pub(super) fn single_external_conformer(
     rings: usize,
 ) -> Result<ConformerOutcome, ConformerError> {
     use crate::optimizer::minimum_cartesian::minimize_cartesian;
-    let mut objective = objective(
-        settings,
-        None,
-        atoms,
-        external_scratch().join("single_conformer"),
-    )
-    .map_err(|e| ConformerError::Search(e.to_string()))?;
+    let scratch = ExternalScratch::new().map_err(ConformerError::Search)?;
+    let mut objective = objective(settings, None, atoms, scratch.0.join("single_conformer"))
+        .map_err(|e| ConformerError::Search(e.to_string()))?;
     let result = minimize_cartesian(start_bohr.to_vec(), &mut objective, cleanup_options())
         .map_err(|e| ConformerError::Search(e.to_string()))?;
     if !result.converged {
@@ -140,6 +136,7 @@ pub(super) fn single_external_conformer(
         atoms: atoms.to_vec(),
         radical_warning: None,
         refined_with_xtb: false,
+        unranked: Vec::new(),
     })
 }
 

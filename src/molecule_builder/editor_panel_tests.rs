@@ -246,38 +246,121 @@ fn a_finished_cleanup_is_applied_at_once_as_one_undoable_edit() {
     assert_eq!(fixture.mol.pos, expected);
 }
 
-#[test]
-fn the_cleanup_button_relaxes_the_whole_structure_with_one_click() {
+fn click_cleanup(fixture: &mut EditorFixture) {
     bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
-    let mut fixture = EditorFixture::new("3\n\nO 0 0 0\nH 1.1 0 0\nH -0.2 1.05 0\n");
-    // Frozen atoms are ignored: the whole structure is always cleaned up.
-    fixture.zmat.selection.sync(&fixture.mol);
-    fixture.zmat.selection.frozen.insert(0);
-    let original = fixture.mol.pos.clone();
+    let atoms = fixture.mol.atoms.clone();
     fixture.click("Clean up geometry");
-    let start = std::time::Instant::now();
-    while fixture.mol.pos == original && start.elapsed().as_secs() < 30 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        fixture.frame(vec![], [1280.0, 720.0]);
-    }
-    assert_ne!(fixture.mol.pos, original, "{:?}", fixture.zmat.cleanup_report);
-    assert_ne!(fixture.mol.pos[0], original[0], "frozen atom must move too");
-    assert_eq!(fixture.zmat.history.depth(), 1);
-}
-
-#[test]
-fn cleanup_button_removes_dummy_atoms_before_the_worker_starts() {
-    bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
-    let mut fixture = EditorFixture::new("5\n\nX 0 0 0\nO 0 0 0\nH 1.1 0 0\nXx 3 0 0\nH -0.2 1.05 0\n");
-    fixture.click("Clean up geometry");
-    assert_eq!(fixture.mol.atoms, ["O", "H", "H"]);
+    assert_eq!(fixture.mol.atoms, atoms);
     let start = std::time::Instant::now();
     while fixture.zmat.cleanup_report.is_none() && start.elapsed().as_secs() < 10 {
         std::thread::sleep(std::time::Duration::from_millis(10));
         fixture.frame(vec![], [1280.0, 720.0]);
     }
+    assert!(fixture.zmat.cleanup_report.is_some(), "cleanup timed out");
+    assert_eq!(fixture.mol.atoms, atoms);
+}
+
+#[test]
+fn the_cleanup_button_moves_only_unfrozen_atoms_with_one_click() {
+    let mut fixture = EditorFixture::new("3\n\nO 0 0 0\nH 1.1 0 0\nH -0.2 1.05 0\n");
+    fixture.zmat.selection.sync(&fixture.mol);
+    fixture.zmat.selection.frozen.insert(0);
+    let original = fixture.mol.pos.clone();
+    click_cleanup(&mut fixture);
+    assert_ne!(
+        fixture.mol.pos, original,
+        "{:?}",
+        fixture.zmat.cleanup_report
+    );
+    assert_eq!(fixture.mol.pos[0], original[0]);
+    assert_eq!(fixture.zmat.selection.frozen, [0].into());
+    assert_eq!(fixture.zmat.history.depth(), 1);
+}
+
+#[test]
+fn cleanup_keeps_interleaved_dummies_and_original_frozen_indices() {
+    let mut fixture =
+        EditorFixture::new("5\n\nX 0 0 0\nO 0 0 0\nH 1.1 0 0\nXx 3 0 0\nH -0.2 1.05 0\n");
+    fixture.zmat.selection.sync(&fixture.mol);
+    fixture.zmat.selection.frozen.insert(1);
+    let before = fixture.mol.clone();
+    click_cleanup(&mut fixture);
     assert!(matches!(fixture.zmat.cleanup_report, Some(Ok(_))), "{:?}", fixture.zmat.cleanup_report);
-    assert_eq!(fixture.mol.pos.len(), 3);
+    assert_ne!(fixture.mol.pos[2], before.pos[2]);
+    for i in [0, 1, 3] {
+        assert_eq!(fixture.mol.pos[i], before.pos[i]);
+    }
+    assert_eq!(fixture.zmat.history.depth(), 1);
+    fixture.act(Action::Undo).unwrap();
+    assert_eq!(fixture.mol.atoms, before.atoms);
+    assert_eq!(fixture.mol.pos, before.pos);
+}
+
+#[test]
+fn cleanup_preserves_vacancies_and_their_axes_through_undo_redo() {
+    let mut fixture = EditorFixture::new("2\n\nO 0 0 0\nH 1.1 0 0\n");
+    set_selected_atom(&mut fixture.zmat, &fixture.mol.atoms, Some(0));
+    fixture.act(Action::Template(Default::default())).unwrap();
+    let before = fixture.mol.clone();
+    let sites = coordination::vacancies(&before);
+    assert_eq!(sites.len(), 5);
+    click_cleanup(&mut fixture);
+    assert!(
+        matches!(fixture.zmat.cleanup_report, Some(Ok(_))),
+        "{:?}",
+        fixture.zmat.cleanup_report
+    );
+    let after = fixture.mol.clone();
+    assert_ne!(after.pos[0], before.pos[0]);
+    assert_eq!(after.topology, before.topology);
+    assert_eq!(coordination::vacancies(&after), sites);
+    assert!(chelate::Shell::new(&after, 0).is_some());
+    for (centre, site) in sites {
+        let offset = before.pos[site] - before.pos[centre];
+        assert!((after.pos[site] - after.pos[centre]).distance(offset) < 1e-6);
+    }
+    fixture.act(Action::Undo).unwrap();
+    assert_eq!(fixture.mol.pos, before.pos);
+    assert_eq!(fixture.mol.topology, before.topology);
+    fixture.act(Action::Redo).unwrap();
+    assert_eq!(fixture.mol.pos, after.pos);
+    assert_eq!(fixture.mol.topology, after.topology);
+}
+
+#[test]
+fn cleanup_failure_leaves_the_entire_coordination_template_intact() {
+    let mut fixture = EditorFixture::new("0\n\n");
+    fixture.act(Action::Template(Default::default())).unwrap();
+    fixture.zmat.selection.sync(&fixture.mol);
+    fixture.zmat.selection.frozen.insert(0);
+    let before = fixture.mol.clone();
+    let depth = fixture.zmat.history.depth();
+    click_cleanup(&mut fixture);
+    assert!(matches!(fixture.zmat.cleanup_report, Some(Err(_))));
+    assert_eq!(fixture.mol.pos, before.pos);
+    assert_eq!(fixture.mol.topology, before.topology);
+    assert_eq!(coordination::vacancies(&fixture.mol).len(), 6);
+    assert_eq!(fixture.zmat.history.depth(), depth);
+}
+
+#[test]
+fn cleanup_cannot_apply_if_the_frozen_set_changed_while_it_ran() {
+    use crate::molecule_builder::cleanup::{relax, Scope};
+    let mut fixture = EditorFixture::new("3\n\nO 0 0 0\nH 1.1 0 0\nH -0.2 1.05 0\n");
+    let original = fixture.mol.pos.clone();
+    fixture.zmat.cleanup.preview = Some(
+        relax(
+            &fixture.mol,
+            &fixture.zmat.selection,
+            Scope::Whole,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap(),
+    );
+    fixture.zmat.selection.frozen.insert(0);
+    assert!(fixture.act(Action::Cleanup).is_err());
+    assert_eq!(fixture.mol.pos, original);
+    assert_eq!(fixture.zmat.history.depth(), 0);
 }
 
 #[test]
@@ -757,9 +840,10 @@ fn coordination_controls_fill_an_octahedron_and_undo_every_site_together() {
         let full = f.mol.clone();
         let topology = full.topology.as_ref().unwrap();
         assert_eq!(topology.bonds.len(), 12);
+        let fe_o_distance = 2.0 + 1.14; // Fe-C site distance plus the C-O bond.
         for i in 1..=6 {
-            assert!(topology.bonds.contains(&(i,i+6,3)));
-            assert!((full.pos[i+6].length()-3.14).abs() < 1e-5);
+            assert!(topology.bonds.contains(&(i, i + 6, 3)));
+            assert!((full.pos[i + 6].length() - fe_o_distance).abs() < 1e-5);
         }
         assert_eq!(f.zmat.history.depth(), 2);
         f.click("Undo");

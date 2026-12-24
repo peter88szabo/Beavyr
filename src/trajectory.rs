@@ -128,16 +128,6 @@ pub fn parse_multi_xyz(text: &str) -> Result<Vec<TrajectoryFrame>, String> {
     let mut frames: Vec<TrajectoryFrame> = Vec::new();
     let mut frame_idx: usize = 0;
 
-    let looks_like_coord = |line: &str| -> bool {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() < 4 {
-            return false;
-        }
-        parts[1].parse::<f32>().is_ok()
-            && parts[2].parse::<f32>().is_ok()
-            && parts[3].parse::<f32>().is_ok()
-    };
-
     let mut expected_count: Option<usize> = None;
     loop {
         // Skip blank lines before the count line.
@@ -174,16 +164,10 @@ pub fn parse_multi_xyz(text: &str) -> Result<Vec<TrajectoryFrame>, String> {
             expected_count = Some(count);
         }
 
-        let mut comment = String::new();
-        // Optional comment line: consume one line unless it looks like a coordinate line.
-        if let Some((_, next)) = lines.peek() {
-            if next.trim().is_empty() || !looks_like_coord(next) {
-                comment = lines.next().unwrap().1.to_string();
-            }
-        }
-
-        let mut frame_atoms: Vec<String> = Vec::with_capacity(count);
-        let mut frame_pos: Vec<Vec3> = Vec::with_capacity(count);
+        let comment = crate::molecule::xyz_comment(&mut lines, count).to_owned();
+        // Allocate as rows arrive. A malformed count can be arbitrarily large.
+        let mut frame_atoms = Vec::new();
+        let mut frame_pos = Vec::new();
         while frame_atoms.len() < count {
             let Some((line_no, line)) = lines.next() else {
                 return Err(format!(
@@ -229,8 +213,16 @@ pub fn parse_multi_xyz(text: &str) -> Result<Vec<TrajectoryFrame>, String> {
                     line.trim()
                 )
             })?;
+            let position = Vec3::new(x, y, z);
+            if !position.is_finite() {
+                return Err(format!(
+                    "Non-finite coordinate in trajectory (frame {}, line {})",
+                    frame_idx + 1,
+                    line_no + 1,
+                ));
+            }
             frame_atoms.push(sym);
-            frame_pos.push(Vec3::new(x, y, z));
+            frame_pos.push(position);
         }
 
         frames.push(TrajectoryFrame { metadata: crate::trajectory_data::Metadata::comment(comment),

@@ -36,45 +36,41 @@ pub fn parse_xtb_energy(output: &str) -> Result<f64, String> {
         }
         if let Some(energy) = line
             .split_whitespace()
-            .filter_map(|token| token.parse::<f64>().ok())
-            .next()
+            .find_map(|token| token.parse::<f64>().ok())
         {
+            if !energy.is_finite() {
+                return Err("xTB returned a non-finite energy".into());
+            }
             return Ok(energy);
         }
     }
     Err("Total energy not found in XTB output".to_string())
 }
 
+/// xTB writes to the same file for every geometry, including failed attempts.
+pub(super) fn clear_gradient(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!(
+            "Could not clear previous xTB gradient {}: {e}",
+            path.display()
+        )),
+    }
+}
+
 pub fn parse_xtb_grad(gradfile: &Path, natom: usize) -> Result<Vec<f64>, String> {
-    let data = fs::read_to_string(gradfile)
-        .map_err(|e| format!("Failed to read gradient file: {e}"))?;
-    let lines: Vec<&str> = data.lines().collect();
-    if lines.len() < 2 * natom + 2 {
-        return Err("Gradient file is shorter than expected".to_string());
+    let data = fs::read_to_string(gradfile).map_err(|e| {
+        format!(
+            "Could not read the new xTB gradient {}: {e}",
+            gradfile.display()
+        )
+    })?;
+    let gradient = super::hessian_file::parse_turbomole_gradient(&data, natom)?;
+    if gradient.iter().any(|g| !g.is_finite()) {
+        return Err("xTB returned a non-finite gradient".into());
     }
-
-    let mut grad = Vec::with_capacity(3 * natom);
-    for line in lines.iter().skip(natom + 2).take(natom) {
-        let mut it = line.split_whitespace();
-        let x = it
-            .next()
-            .ok_or("Missing gradient x component")?
-            .parse::<f64>()
-            .map_err(|e| format!("Failed to parse gradient x: {e}"))?;
-        let y = it
-            .next()
-            .ok_or("Missing gradient y component")?
-            .parse::<f64>()
-            .map_err(|e| format!("Failed to parse gradient y: {e}"))?;
-        let z = it
-            .next()
-            .ok_or("Missing gradient z component")?
-            .parse::<f64>()
-            .map_err(|e| format!("Failed to parse gradient z: {e}"))?;
-        grad.extend_from_slice(&[x, y, z]);
-    }
-
-    Ok(grad)
+    Ok(gradient)
 }
 
 pub fn print_structure(atoms: &[String], q_bohr: &[f64], filename: &Path) -> Result<(), String> {
@@ -189,54 +185,39 @@ pub fn call_xtb_in(
 
     print_structure(atoms, q_bohr, &workdir.join(inputfile))?;
 
-    let base_args = build_command_args(
-        inputfile,
-        qcinput.charge,
-        qcinput.multiplicity,
-        arg,
-        &qcinput.additional,
-        false,
-    );
-    let output = Command::new(&qcinput.path)
-        .current_dir(workdir)
-        .args(&base_args)
-        .output()
-        .map_err(|e| format!("Failed to run XTB: {e}"))?;
-
-    let mut stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let mut ok = output.status.success();
-    let mut fell_back = false;
-    if !ok {
-        fell_back = true;
-        let restart_args = build_command_args(
+    for fell_back in [false, true] {
+        if arg == "--grad" {
+            clear_gradient(&gradfile)?;
+        }
+        let args = build_command_args(
             inputfile,
             qcinput.charge,
             qcinput.multiplicity,
             arg,
             &qcinput.additional,
-            true,
+            fell_back,
         );
-        let restart = Command::new(&qcinput.path)
+        let output = Command::new(&qcinput.path)
             .current_dir(workdir)
-            .args(&restart_args)
+            .args(args)
             .output()
-            .map_err(|e| format!("Failed to run XTB restart: {e}"))?;
-        stdout = String::from_utf8_lossy(&restart.stdout).to_string();
-        ok = restart.status.success();
+            .map_err(|e| format!("Failed to run xTB: {e}"))?;
+        if !output.status.success() {
+            continue;
+        }
+        let energy = parse_xtb_energy(&String::from_utf8_lossy(&output.stdout))?;
+        let gradient = if arg == "--grad" {
+            parse_xtb_grad(&gradfile, atoms.len())?
+        } else {
+            vec![0.0; atoms.len() * 3]
+        };
+        return Ok(XtbCall {
+            energy,
+            gradient,
+            fell_back,
+        });
     }
-
-    if !ok {
-        return Err("XTB command failed".to_string());
-    }
-
-    let energy = parse_xtb_energy(&stdout)?;
-    let gradient = if arg == "--grad" {
-        parse_xtb_grad(&gradfile, atoms.len())?
-    } else {
-        vec![0.0; atoms.len() * 3]
-    };
-
-    Ok(XtbCall { energy, gradient, fell_back })
+    Err("xTB failed on both the requested method and the GFN-FF retry".into())
 }
 
 /// Runs xTB in the process's own working directory.
@@ -359,5 +340,70 @@ mod tests {
         assert!(parse_xtb_energy("normal termination of xtb\n").is_err());
         assert!(parse_xtb_energy("| TOTAL ENERGY  not available |\n").is_err());
         assert!(parse_xtb_energy("").is_err());
+        assert!(parse_xtb_energy("TOTAL ENERGY NaN Eh").is_err());
+    }
+
+    #[test]
+    fn gradient_must_be_finite_and_match_the_atom_count() {
+        let dir = crate::qchem_interfaces::xtb_optimize::create_xtb_run_dir(&std::env::temp_dir())
+            .unwrap();
+        let file = dir.join("gradient");
+        for data in [
+            "0 0 0 H\nNaN 0 0",
+            "0 0 0 H\n1 2",
+            "0 0 0 H\n0 0 1 H\n1 2 3\n4 5 6",
+        ] {
+            fs::write(&file, format!("$grad\ncycle 1\n{data}\n$end\n")).unwrap();
+            assert!(parse_xtb_grad(&file, 1).is_err(), "{data}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn each_gradient_attempt_requires_its_own_output() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = crate::qchem_interfaces::xtb_optimize::create_xtb_run_dir(&std::env::temp_dir())
+            .unwrap();
+        let binary = dir.join("xtb");
+        fs::write(
+            &binary,
+            r#"#!/bin/sh
+echo "TOTAL ENERGY -1.0"
+write_gradient() {
+    printf '$grad\ncycle 1\n0 0 0 He\n%s 2 3\n$end\n' "$1" > gradient
+}
+case "$*" in
+    *--gfnff*) if test -f fresh; then write_gradient 4; fi ;;
+    *--dipole*) ;;
+    *) if test -f fail; then write_gradient 9; exit 1; fi
+       if test ! -f missing; then write_gradient 1; fi ;;
+esac
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+        let input = QcInput {
+            path: binary,
+            functional: String::new(),
+            charge: 0,
+            multiplicity: 1,
+            additional: String::new(),
+            wfu: false,
+        };
+        let run = |arg| call_xtb_in(&dir, &[0.0; 3], &["He".into()], &input, arg);
+        assert_eq!(run("--grad").unwrap().gradient, [1.0, 2.0, 3.0]);
+        run("--dipole").unwrap();
+        assert!(dir.join("gradient").is_file());
+        fs::write(dir.join("missing"), "").unwrap();
+        assert!(run("--grad").unwrap_err().contains("gradient"));
+        fs::write(dir.join("fail"), "").unwrap();
+        assert!(run("--grad").unwrap_err().contains("gradient"));
+        fs::write(dir.join("fresh"), "").unwrap();
+        let retry = run("--grad").unwrap();
+        assert!(retry.fell_back);
+        assert_eq!(retry.gradient, [4.0, 2.0, 3.0]);
+        fs::remove_dir_all(dir).unwrap();
     }
 }
