@@ -1214,6 +1214,27 @@ pub fn write_xyz_string(atoms: &[String], pos: &[Vec3]) -> String {
     out
 }
 
+/// Write calculation input directly from an `f64` Angstrom coordinate slice.
+///
+/// This is the QC boundary for callers that already own scientific coordinates:
+/// they must not be rounded through Bevy's `Vec3/f32` representation first.
+/// Dummy removal and geometry validation match `calculation_geometry::real_coordinates`.
+pub fn write_xyz_string_f64(
+    atoms: &[String],
+    positions_angstrom: &[f64],
+) -> Result<String, String> {
+    let (atoms, positions) =
+        crate::calculation_geometry::real_coordinates(atoms, positions_angstrom)?;
+    let mut out = format!("{}\n\n", atoms.len());
+    for (symbol, xyz) in atoms.iter().zip(positions.chunks_exact(3)) {
+        out.push_str(&format!(
+            "{symbol:<3} {:>15.12} {:>15.12} {:>15.12}\n",
+            xyz[0], xyz[1], xyz[2]
+        ));
+    }
+    Ok(out)
+}
+
 pub fn default_xtb_executable() -> String {
     std::env::var("BEAVYR_XTB_PATH").unwrap_or_else(|_| "xtb".to_string())
 }
@@ -1924,6 +1945,46 @@ mod tests {
         assert_eq!(n, 2);
         assert_eq!(parsed_atoms, atoms);
         assert!((parsed_pos[1][2] - 0.96).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn f64_xyz_writer_preserves_precision_and_dummy_mapping() {
+        let atoms = vec!["H".to_string(), "X".to_string(), "H".to_string()];
+        let positions = [
+            1.234_567_123_456_7,
+            -0.000_000_123_456_789_1,
+            2.345_678_901_234_5,
+            99.0,
+            98.0,
+            97.0,
+            -1.234_567_123_456_7,
+            0.000_000_987_654_321_2,
+            -2.345_678_901_234_5,
+        ];
+        assert!(
+            (positions[0] - positions[0] as f32 as f64).abs() > 1.0e-8,
+            "the fixture must distinguish f64 from an f32 round trip"
+        );
+
+        let text = write_xyz_string_f64(&atoms, &positions).unwrap();
+        let (count, parsed_atoms, parsed) = crate::molecule::parse_xyz_angstrom(&text);
+        assert_eq!(count, 2);
+        assert_eq!(parsed_atoms, ["H", "H"]);
+        let expected = [positions[0..3].to_vec(), positions[6..9].to_vec()].concat();
+        for (actual, expected) in parsed.iter().flatten().zip(expected) {
+            assert!(
+                (actual - expected).abs() < 6.0e-13,
+                "coordinate changed: {actual:.16} versus {expected:.16}"
+            );
+        }
+    }
+
+    #[test]
+    fn f64_xyz_writer_rejects_invalid_geometry() {
+        let atoms = vec!["H".to_string(), "H".to_string()];
+        assert!(write_xyz_string_f64(&atoms, &[0.0; 3]).is_err());
+        assert!(write_xyz_string_f64(&atoms, &[0.0, f64::NAN, 0.0, 1.0, 0.0, 0.0]).is_err());
+        assert!(write_xyz_string_f64(&["X".to_string()], &[0.0; 3]).is_err());
     }
 
     /// A trimmed but faithful excerpt of real xTB `--opt` stdout (the exact

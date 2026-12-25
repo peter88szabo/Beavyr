@@ -151,22 +151,16 @@ impl<'a> BehemothObjective<'a> {
             .map_err(|e| anyhow!("could not create {}: {e}", self.workdir.display()))?;
 
         // Behemoth reads Å from an xyz file; the optimiser works in bohr.
-        let angstrom: Vec<bevy::prelude::Vec3> = x
-            .chunks_exact(3)
-            .map(|c| {
-                bevy::prelude::Vec3::new(
-                    (c[0] * BOHR_TO_ANGSTROM) as f32,
-                    (c[1] * BOHR_TO_ANGSTROM) as f32,
-                    (c[2] * BOHR_TO_ANGSTROM) as f32,
-                )
-            })
-            .collect();
-        let name = "geometry.xyz";
-        std::fs::write(
-            self.workdir.join(name),
-            crate::qchem_interfaces::xtb_optimize::write_xyz_string(self.atoms, &angstrom),
+        // Keep the QC boundary in f64 rather than rounding through Bevy Vec3.
+        let angstrom: Vec<f64> = x.iter().map(|value| value * BOHR_TO_ANGSTROM).collect();
+        let input_xyz = crate::qchem_interfaces::xtb_optimize::write_xyz_string_f64(
+            self.atoms,
+            &angstrom,
         )
-        .map_err(|e| anyhow!("could not write the geometry: {e}"))?;
+        .map_err(|e| anyhow!("could not prepare the geometry: {e}"))?;
+        let name = "geometry.xyz";
+        std::fs::write(self.workdir.join(name), input_xyz)
+            .map_err(|e| anyhow!("could not write the geometry: {e}"))?;
 
         let output = gradient_command(
             &self.binary,
@@ -665,6 +659,54 @@ echo "TOTAL ENERGY $e"
         assert_eq!(outcome.conformers[1].relative_energy_kcal, 0.01);
         assert_eq!(outcome.conformers[1].population_fraction, 1.0 / 3.0);
         std::fs::remove_dir_all(scratch).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn behemoth_objective_preserves_f64_input_coordinates() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = crate::qchem_interfaces::xtb_optimize::create_xtb_run_dir(
+            &std::env::temp_dir(),
+        )
+        .unwrap();
+        let binary = dir.join("behemoth");
+        std::fs::write(
+            &binary,
+            "#!/bin/sh\ncp geometry.xyz captured.xyz\nprintf 'Analytical TASI nuclear gradient\\nUnits: Hartree/bohr\\nEnergy: -1.0 Hartree\\n1 0 0 0\\n'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let atoms = vec!["He".to_string()];
+        let method = crate::qchem_interfaces::method::MethodConfig::default();
+        let mut objective = BehemothObjective::new(
+            dir.clone(),
+            &atoms,
+            &binary,
+            method,
+            0,
+            1,
+        );
+        let coordinates_bohr = [
+            1.234_567_123_456_7 / BOHR_TO_ANGSTROM,
+            -0.000_000_123_456_789_1 / BOHR_TO_ANGSTROM,
+            2.345_678_901_234_5 / BOHR_TO_ANGSTROM,
+        ];
+        let expected: Vec<f64> = coordinates_bohr
+            .iter()
+            .map(|value| value * BOHR_TO_ANGSTROM)
+            .collect();
+        assert!((expected[0] - expected[0] as f32 as f64).abs() > 1.0e-8);
+        assert_eq!(objective.energy(&coordinates_bohr).unwrap(), -1.0);
+
+        let captured = std::fs::read_to_string(dir.join("captured.xyz")).unwrap();
+        let (count, _, parsed) = crate::molecule::parse_xyz_angstrom(&captured);
+        assert_eq!(count, 1);
+        for (actual, expected) in parsed[0].iter().zip(expected) {
+            assert!((actual - expected).abs() < 6.0e-13);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

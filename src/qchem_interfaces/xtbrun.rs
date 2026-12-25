@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const BOHR_TO_ANGSTROM: f64 = 0.529_177_210_92;
+const BOHR_TO_ANGSTROM: f64 = 0.529_177_210_903;
 
 #[derive(Clone, Debug)]
 pub struct QcInput {
@@ -77,6 +77,9 @@ pub fn print_structure(atoms: &[String], q_bohr: &[f64], filename: &Path) -> Res
     if q_bohr.len() != atoms.len() * 3 {
         return Err("Coordinate length does not match atom count".to_string());
     }
+    if q_bohr.iter().any(|value| !value.is_finite()) {
+        return Err("Coordinates must be finite".to_string());
+    }
     let mut file = fs::File::create(filename)
         .map_err(|e| format!("Failed to create XYZ file: {e}"))?;
     writeln!(file, "{}", atoms.len()).map_err(|e| e.to_string())?;
@@ -92,7 +95,7 @@ pub fn print_structure(atoms: &[String], q_bohr: &[f64], filename: &Path) -> Res
         let jz = 3 * i + 2;
         writeln!(
             file,
-            "{:>3} {:>15.5} {:>15.5} {:>15.5}",
+            "{:>3} {:>15.12} {:>15.12} {:>15.12}",
             atom,
             q_bohr[jx] * BOHR_TO_ANGSTROM,
             q_bohr[jy] * BOHR_TO_ANGSTROM,
@@ -302,6 +305,42 @@ mod tests {
             "          | GRADIENT NORM               0.017706027413 Eh/a |\n"
         );
         assert_eq!(parse_xtb_energy(summary).unwrap(), -0.327_368_812_180);
+    }
+
+    #[test]
+    fn structure_writer_preserves_f64_precision() {
+        let dir = crate::qchem_interfaces::xtb_optimize::create_xtb_run_dir(
+            &std::env::temp_dir(),
+        )
+        .unwrap();
+        let path = dir.join("geometry.xyz");
+        let coordinates_bohr = [
+            1.234_567_123_456_7 / BOHR_TO_ANGSTROM,
+            -0.000_000_123_456_789_1 / BOHR_TO_ANGSTROM,
+            2.345_678_901_234_5 / BOHR_TO_ANGSTROM,
+        ];
+        let expected: Vec<f64> = coordinates_bohr
+            .iter()
+            .map(|value| value * BOHR_TO_ANGSTROM)
+            .collect();
+        assert!((expected[0] - expected[0] as f32 as f64).abs() > 1.0e-8);
+
+        print_structure(&["He".to_string()], &coordinates_bohr, &path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        let (_, _, parsed) = crate::molecule::parse_xyz_angstrom(&text);
+        for (actual, expected) in parsed[0].iter().zip(expected) {
+            assert!(
+                (actual - expected).abs() < 6.0e-13,
+                "coordinate changed: {actual:.16} versus {expected:.16}"
+            );
+        }
+        assert!(print_structure(
+            &["He".to_string()],
+            &[f64::NAN, 0.0, 0.0],
+            &path
+        )
+        .is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// The retry is a different calculation and says so.

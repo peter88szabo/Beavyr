@@ -1145,6 +1145,27 @@ fn spawn_and_wait(
     }
 }
 
+/// Prepare xTB/Behemoth input without a round trip through Bevy's `Vec3/f32`.
+/// Returns the real atoms, their coordinates in bohr, and the XYZ input text.
+fn xtb_family_input_geometry(
+    atoms: &[String],
+    positions_angstrom: &[f64],
+) -> Result<(Vec<String>, Vec<f64>, String), String> {
+    use crate::forcefield::dreiding::objective::BOHR_TO_ANGSTROM;
+
+    let (atoms, positions) =
+        crate::calculation_geometry::real_coordinates(atoms, positions_angstrom)?;
+    let input_xyz = crate::qchem_interfaces::xtb_optimize::write_xyz_string_f64(
+        &atoms,
+        &positions,
+    )?;
+    let coords_bohr = positions
+        .iter()
+        .map(|value| value / BOHR_TO_ANGSTROM)
+        .collect();
+    Ok((atoms, coords_bohr, input_xyz))
+}
+
 /// The last frame of a multi-frame XYZ, as its own single-frame XYZ.
 /// Runs an xTB or Behemoth job.
 ///
@@ -1167,20 +1188,14 @@ fn run_xtb_family(
     cancel: &AtomicBool,
     child_slot: &Mutex<Option<Child>>,
 ) -> Result<QcRunOutput, String> {
-    use crate::forcefield::dreiding::objective::BOHR_TO_ANGSTROM;
     use crate::qchem_interfaces::{gradient, xtb_freq, xtb_optimize};
 
     if matches!(job, JobType::TransitionState | JobType::Irc | JobType::TdDft) {
         return Err(format!("{} cannot do {} from this panel.", program.label(), job.label()));
     }
 
-    let positions: Vec<bevy::prelude::Vec3> = positions_angstrom
-        .chunks_exact(3)
-        .map(|p| bevy::prelude::Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32))
-        .collect();
-    // Dummies are placeholders and never reach the program.
-    let (kept_atoms, kept_positions) = crate::molecule::without_dummies(atoms, &positions);
-    let input_xyz = xtb_optimize::write_xyz_string(&kept_atoms, &kept_positions);
+    let (kept_atoms, coords_bohr, input_xyz) =
+        xtb_family_input_geometry(atoms, positions_angstrom)?;
     let uhf = (multiplicity - 1).max(0);
 
     let mut log = String::new();
@@ -1191,16 +1206,6 @@ fn run_xtb_family(
     // One energy, with its gradient: the gradient module's own run.
     if matches!(job, JobType::SinglePoint | JobType::Gradient) {
         let dir = workdir.join("energy");
-        let coords_bohr: Vec<f64> = kept_positions
-            .iter()
-            .flat_map(|p| {
-                [
-                    p.x as f64 / BOHR_TO_ANGSTROM,
-                    p.y as f64 / BOHR_TO_ANGSTROM,
-                    p.z as f64 / BOHR_TO_ANGSTROM,
-                ]
-            })
-            .collect();
         gradient::prepare(program, &dir, &kept_atoms, &coords_bohr, charge, multiplicity, config)?;
         let mut command = gradient::command(program, binary, &dir, charge, multiplicity, config)?;
         if wavefunction {wavefunction_output::request(&mut command,program);}
@@ -1549,6 +1554,39 @@ fn run_psi4(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn xtb_family_input_preserves_f64_precision() {
+        use crate::forcefield::dreiding::objective::BOHR_TO_ANGSTROM;
+
+        let atoms = vec!["H".to_string(), "X".to_string(), "H".to_string()];
+        let positions = [
+            1.234_567_123_456_7,
+            -0.000_000_123_456_789_1,
+            2.345_678_901_234_5,
+            99.0,
+            98.0,
+            97.0,
+            -1.234_567_123_456_7,
+            0.000_000_987_654_321_2,
+            -2.345_678_901_234_5,
+        ];
+        assert!((positions[0] - positions[0] as f32 as f64).abs() > 1.0e-8);
+
+        let (kept_atoms, coords_bohr, input_xyz) =
+            xtb_family_input_geometry(&atoms, &positions).unwrap();
+        assert_eq!(kept_atoms, ["H", "H"]);
+        let expected = [positions[0..3].to_vec(), positions[6..9].to_vec()].concat();
+        let (count, parsed_atoms, parsed) = crate::molecule::parse_xyz_angstrom(&input_xyz);
+        assert_eq!(count, 2);
+        assert_eq!(parsed_atoms, kept_atoms);
+        for (actual, expected) in parsed.iter().flatten().zip(expected.iter()) {
+            assert!((actual - expected).abs() < 6.0e-13);
+        }
+        for (actual, expected) in coords_bohr.iter().zip(expected.iter()) {
+            assert!((actual * BOHR_TO_ANGSTROM - expected).abs() < 6.0e-13);
+        }
+    }
 
     /// Reported: xTB could not be run from this panel at all. It was sent to
     /// "not wired into this panel yet -- use the Geometry Optimization panel",
