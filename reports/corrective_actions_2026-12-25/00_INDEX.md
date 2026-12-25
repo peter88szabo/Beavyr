@@ -2,7 +2,7 @@
 
 - **Repository:** `/home/peter/DevCode/Beavyr`
 - **Report date:** 2026-12-25
-- **Format:** Every report in this directory is Markdown (`.md`). Raw evidence is stored separately as `.log` or `.json`.
+- **Format:** Every report in this directory is Markdown (`.md`). Raw evidence is stored separately under `evidence/` as logs, JSON, or screenshots.
 
 ## Reporting correction
 
@@ -65,6 +65,10 @@ No status marked **PENDING** or **IN PROGRESS** may be read as resolved. The ind
 ## Maintenance follow-up
 
 - [25 — Shared process module and focused Clippy cleanup](25_shared_process_and_focused_clippy.md): **RESOLVED within the requested maintenance scope** in `5e575fd64bedeba713f6d305e4754ff9c655bc50`. Consolidates process execution and clears the focused Clippy findings. Targeted tests: **16/16 passed**; full suite: **1,924 passed, 0 failed, 63 ignored** out of **1,987**. Global formatting and strict-Clippy style debt remain open.
+
+## Photochemistry UI follow-up
+
+- [26 — Photochemistry and vibronic panel polish](26_photochemistry_panel_polish.md): **IMPLEMENTED AND VERIFIED; SOURCE COMMIT PENDING**. Reorganizes Franck–Condon, resonance-Raman, Duschinsky, and optical-spectrum controls; improves tables and plots; preserves export labels; and sets the requested **720-point** default width. Targeted tests: **7/7 passed**, including compact-width and real-window rectangle checks; full suite: **1,931 passed, 0 failed, 63 ignored**. Final independent review found no high/medium issues. The final narrow desktop-capture limitation is documented in the report.
 
 ## Evidence and resource controls
 

@@ -1,0 +1,16 @@
+Running as unit: beavyr-photo-ui-tests-compact.scope; invocation ID: fd8b61c1367a4c1fba2f4773f507ffd0
+   Compiling Beavyr v0.9.0 (/home/peter/DevCode/Beavyr)
+    Finished `test` profile [optimized + debuginfo] target(s) in 2m 30s
+     Running unittests src/main.rs (target/debug/deps/Beavyr-d939f29e04443b2b)
+
+running 7 tests
+test vibronic::ui::tests::internal_optical_backend_keeps_time_grid_controls ... ok
+test vibronic::ui::tests::orca_raman_exposes_backend_resources ... ok
+test vibronic::ui::tests::photochemistry_body_renders_every_analysis_type ... ok
+test vibronic::ui::tests::photochemistry_window_shell_renders ... ok
+test vibronic::ui::tests::resonance_raman_has_dedicated_controls ... ok
+test vibronic::ui::tests::screen_unit_cleanup_does_not_change_export_headers ... ok
+test vibronic::ui::tests::unavailable_correlation_metadata_is_not_displayed ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 1987 filtered out; finished in 0.03s
+

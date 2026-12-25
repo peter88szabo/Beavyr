@@ -82,7 +82,7 @@ pub fn controls(ui: &mut egui::Ui, a: &mut Animation, ground: &StateModes, excit
         a.mode = a.mode.min(state.selected.len().saturating_sub(1));
         egui::ComboBox::from_id_salt("vibronic_animate_mode")
             .selected_text(format!(
-                "{} · {:.1} cm⁻¹",
+                "{} · {:.1} cm^-1",
                 state.selected[a.mode] + 1,
                 state.frequencies[state.selected[a.mode]]
             ))
@@ -91,7 +91,7 @@ pub fn controls(ui: &mut egui::Ui, a: &mut Animation, ground: &StateModes, excit
                     ui.selectable_value(
                         &mut a.mode,
                         k,
-                        format!("{} · {:.1} cm⁻¹", i + 1, state.frequencies[i]),
+                        format!("{} · {:.1} cm^-1", i + 1, state.frequencies[i]),
                     );
                 }
             });

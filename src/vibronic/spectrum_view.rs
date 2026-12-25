@@ -24,6 +24,14 @@ impl Axis {
             Self::Wavelength => "nm",
         }
     }
+    /// Screen labels avoid a superscript-minus glyph missing from egui's
+    /// bundled font. Export headers retain `label()` for compatibility.
+    pub fn display_label(self) -> &'static str {
+        match self {
+            Self::Wavenumber => "cm^-1",
+            _ => self.label(),
+        }
+    }
     pub fn from_ev(self, x: f64) -> f64 {
         match self {
             Self::Ev => x,
@@ -288,7 +296,7 @@ pub fn plot(ui: &mut egui::Ui, curves: &[(&str, Vec<(f64, f64)>)], axis: Axis) {
         }
     };
     let ticks = (0..=4)
-        .map(|k| interpolate(lo, hi, k as f64 / 4.))
+        .map(|k| interpolate(lo, hi, k as f64 / 4.0))
         .collect::<Result<Vec<_>, _>>();
     let ticks = match ticks {
         Ok(ticks) => ticks,
@@ -297,55 +305,117 @@ pub fn plot(ui: &mut egui::Ui, curves: &[(&str, Vec<(f64, f64)>)], axis: Axis) {
             return;
         }
     };
+    let y_ticks = (0..=4)
+        .map(|k| interpolate(bottom, top, k as f64 / 4.0))
+        .collect::<Result<Vec<_>, _>>();
+    let y_ticks = match y_ticks {
+        Ok(ticks) => ticks,
+        Err(error) => {
+            ui.colored_label(egui::Color32::from_rgb(220, 80, 80), error);
+            return;
+        }
+    };
+    let whole_width = ui.available_width().max(320.0);
+    let font = egui::FontId::proportional(12.0);
+    let legend_width = (whole_width - 58.0).max(80.0);
+    let legends = curves
+        .iter()
+        .enumerate()
+        .map(|(k, (label, _))| {
+            let color = super::plot::series_color(k);
+            let galley = ui.painter().layout(
+                (*label).to_owned(),
+                font.clone(),
+                color,
+                legend_width,
+            );
+            (color, galley)
+        })
+        .collect::<Vec<_>>();
+    let legend_height = legends
+        .iter()
+        .map(|(_, galley)| galley.size().y + 4.0)
+        .sum::<f32>();
+    let whole_height = 340.0 + (legend_height - 18.0).max(0.0);
     let (whole, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width().max(260.), 270.),
+        egui::vec2(whole_width, whole_height),
         egui::Sense::hover(),
     );
-    let rect = egui::Rect::from_min_max(
-        whole.min + egui::vec2(55., 25.),
-        whole.max - egui::vec2(15., 40.),
-    );
-    let painter = ui.painter();
+    let painter = ui.painter_at(whole);
     let text = ui.visuals().text_color();
-    let font = egui::FontId::proportional(11.);
+    let grid = text.gamma_multiply(0.16);
+    painter.rect_filled(
+        whole,
+        egui::CornerRadius::same(8),
+        ui.visuals().faint_bg_color,
+    );
+    let mut legend_y = whole.top() + 8.0;
+    for (color, galley) in legends {
+        let height = galley.size().y;
+        let legend = egui::pos2(whole.left() + 12.0, legend_y);
+        painter.line_segment(
+            [legend + egui::vec2(0.0, 6.0), legend + egui::vec2(20.0, 6.0)],
+            egui::Stroke::new(2.0, color),
+        );
+        painter.galley(legend + egui::vec2(26.0, 0.0), galley, color);
+        legend_y += height + 4.0;
+    }
+    let rect = egui::Rect::from_min_max(
+        whole.min + egui::vec2(70.0, 20.0 + legend_height),
+        whole.max - egui::vec2(20.0, 52.0),
+    );
+    let tick_font = egui::FontId::monospace(11.0);
     let position = |x: f64, y: f64| {
         egui::pos2(
             rect.left() + ((x - lo) / (hi - lo)) as f32 * rect.width(),
             rect.bottom() - ((y - bottom) / (top - bottom)) as f32 * rect.height(),
         )
     };
-    painter.line_segment([rect.left_top(), rect.left_bottom()], (1., text));
-    painter.line_segment([rect.left_bottom(), rect.right_bottom()], (1., text));
+
     for x in ticks {
+        let px = position(x, bottom).x;
+        painter.line_segment(
+            [egui::pos2(px, rect.top()), egui::pos2(px, rect.bottom())],
+            egui::Stroke::new(1.0, grid),
+        );
         painter.text(
-            position(x, bottom) + egui::vec2(0., 5.),
+            egui::pos2(px, rect.bottom() + 6.0),
             egui::Align2::CENTER_TOP,
-            format!("{x:.3}"),
-            font.clone(),
+            super::plot::tick_label(x, hi - lo),
+            tick_font.clone(),
             text,
         );
     }
+    for y in y_ticks {
+        let py = position(lo, y).y;
+        painter.line_segment(
+            [egui::pos2(rect.left(), py), egui::pos2(rect.right(), py)],
+            egui::Stroke::new(1.0, grid),
+        );
+        painter.text(
+            egui::pos2(rect.left() - 7.0, py),
+            egui::Align2::RIGHT_CENTER,
+            super::plot::tick_label(y, top - bottom),
+            tick_font.clone(),
+            text,
+        );
+    }
+    painter.rect_stroke(
+        rect,
+        0.0,
+        egui::Stroke::new(1.0, text.gamma_multiply(0.55)),
+        egui::StrokeKind::Outside,
+    );
     painter.text(
-        whole.center_bottom(),
+        egui::pos2(rect.center().x, whole.bottom() - 5.0),
         egui::Align2::CENTER_BOTTOM,
-        axis.label(),
+        axis.display_label(),
         font.clone(),
         text,
     );
     let mut hover = String::new();
     for (k, (label, points)) in curves.iter().enumerate() {
-        let color = if k == 0 {
-            egui::Color32::from_rgb(90, 180, 250)
-        } else {
-            egui::Color32::from_rgb(240, 125, 80)
-        };
-        painter.text(
-            whole.left_top() + egui::vec2(k as f32 * 260., 0.),
-            egui::Align2::LEFT_TOP,
-            label,
-            font.clone(),
-            color,
-        );
+        let color = super::plot::series_color(k);
         // Retain each pixel column's extrema to preserve narrow peaks.
         let cols = rect.width().ceil() as usize;
         let mut bins = vec![None::<(f64, f64, f64)>; cols + 1];
@@ -362,15 +432,20 @@ pub fn plot(ui: &mut egui::Ui, curves: &[(&str, Vec<(f64, f64)>)], axis: Axis) {
             .flatten()
             .flat_map(|(x, a, b)| [position(x, a), position(x, b)])
             .collect();
-        painter.add(egui::Shape::line(vertices, egui::Stroke::new(1.5, color)));
+        painter.add(egui::Shape::line(vertices, egui::Stroke::new(2.0, color)));
         if let Some(pos) = response.hover_pos().filter(|p| rect.contains(*p)) {
             let x = lo + (pos.x - rect.left()) as f64 / rect.width() as f64 * (hi - lo);
             if let Some(&(x, y)) = points
                 .iter()
                 .min_by(|a, b| (a.0 - x).abs().total_cmp(&(b.0 - x).abs()))
             {
-                painter.circle_filled(position(x, y), 3., color);
-                hover.push_str(&format!("{label}: {x:.6} {} · {y:.8}\n", axis.label()));
+                let point = position(x, y);
+                painter.circle_filled(point, 3.5, color);
+                painter.circle_stroke(point, 6.0, egui::Stroke::new(1.5, text));
+                hover.push_str(&format!(
+                    "{label}: {x:.6} {} · {y:.8}\n",
+                    axis.display_label()
+                ));
             }
         }
     }
@@ -378,79 +453,124 @@ pub fn plot(ui: &mut egui::Ui, curves: &[(&str, Vec<(f64, f64)>)], axis: Axis) {
         response.on_hover_text(hover);
     }
 }
+
+pub(super) fn correlation_details(spectrum: &HarmonicSpectrum) -> Vec<String> {
+    let mut details = Vec::new();
+    if !spectrum.correlation.is_empty() {
+        details.push(format!(
+            "Stored correlation samples: {}",
+            spectrum.correlation.len()
+        ));
+    }
+    if spectrum.integral.is_finite() {
+        details.push(format!("Correlation weight: {:.6}", spectrum.integral));
+    }
+    details
+}
+
 pub fn results(ui: &mut egui::Ui, view: &mut View, spectra: &[(String, HarmonicSpectrum)]) {
-    use crate::ui_style::ResponseExt;
+    use crate::ui_style::{self, ResponseExt};
     if spectra.is_empty() {
         return;
     }
     view.selected = view.selected.min(spectra.len() - 1);
-    ui.horizontal_wrapped(|ui| {
-        egui::ComboBox::from_id_salt("vibronic_plot_series")
-            .selected_text(&spectra[view.selected].0)
-            .show_ui(ui, |ui| {
-                for (i, (name, _)) in spectra.iter().enumerate() {
-                    ui.selectable_value(&mut view.selected, i, name);
+
+    ui_style::group(ui, "Spectrum display", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Series");
+            egui::ComboBox::from_id_salt("vibronic_plot_series")
+                .selected_text(&spectra[view.selected].0)
+                .show_ui(ui, |ui| {
+                    for (i, (name, _)) in spectra.iter().enumerate() {
+                        ui.selectable_value(&mut view.selected, i, name);
+                    }
+                });
+            ui.separator();
+            ui.label("Axis");
+            for axis in [Axis::Ev, Axis::Wavenumber, Axis::Wavelength] {
+                if view.is_raman && axis == Axis::Wavelength {
+                    continue;
+                }
+                if super::ui::tab(ui, view.axis == axis, axis.display_label(), 76.0).clicked_once() {
+                    view.axis = axis;
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut view.normalise, "Normalize peaks");
+            ui.separator();
+            ui.label("Calculated shift");
+            if view.is_raman {
+                let mut shift = Axis::Wavenumber.from_ev(view.shift_ev);
+                if ui
+                    .add(egui::DragValue::new(&mut shift).speed(1.0).suffix(" cm^-1"))
+                    .changed()
+                {
+                    view.shift_ev = Axis::Wavenumber.to_ev(shift);
+                }
+            } else {
+                ui.add(
+                    egui::DragValue::new(&mut view.shift_ev)
+                        .speed(0.001)
+                        .suffix(" eV"),
+                );
+            }
+            if ui.button("Reset shift").clicked_once() {
+                view.shift_ev = 0.0;
+            }
+        });
+    });
+    ui.add_space(8.0);
+    ui_style::collapsible_group(
+        ui,
+        "Experimental overlay",
+        !view.experimental.is_empty(),
+        |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Input axis");
+                for axis in [Axis::Ev, Axis::Wavenumber, Axis::Wavelength] {
+                    if view.is_raman && axis == Axis::Wavelength {
+                        continue;
+                    }
+                    if super::ui::tab(ui, view.experimental_axis == axis, axis.display_label(), 76.0)
+                        .clicked_once()
+                    {
+                        view.experimental_axis = axis;
+                    }
                 }
             });
-        for axis in [Axis::Ev, Axis::Wavenumber, Axis::Wavelength] {
-            if view.is_raman && axis == Axis::Wavelength {
-                continue;
-            }
-            ui.selectable_value(&mut view.axis, axis, axis.label());
-        }
-        ui.checkbox(&mut view.normalise, "Normalise peaks");
-    });
-    ui.horizontal(|ui| {
-        ui.label("Calculated shift");
-        if view.is_raman {
-            let mut shift = Axis::Wavenumber.from_ev(view.shift_ev);
-            if ui
-                .add(egui::DragValue::new(&mut shift).speed(1.).suffix(" cm⁻¹"))
-                .changed()
-            {
-                view.shift_ev = Axis::Wavenumber.to_ev(shift);
-            }
-        } else {
-            ui.add(
-                egui::DragValue::new(&mut view.shift_ev)
-                    .speed(0.001)
-                    .suffix(" eV"),
-            );
-        }
-        if ui.button("Reset shift").clicked_once() {
-            view.shift_ev = 0.;
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Experimental input");
-        for axis in [Axis::Ev, Axis::Wavenumber, Axis::Wavelength] {
-            if view.is_raman && axis == Axis::Wavelength {
-                continue;
-            }
-            ui.selectable_value(&mut view.experimental_axis, axis, axis.label());
-        }
-        if ui.button("Load spectrum…").clicked_once() {
-            if let Some(path) = rfd::FileDialog::new().pick_file() {
-                match std::fs::read_to_string(&path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|text| parse_experimental(&text, view.experimental_axis))
-                {
-                    Ok(data) => {
-                        view.experimental = data;
-                        view.experimental_name = path
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned();
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Load spectrum…").clicked_once() {
+                    if let Some(path) = rfd::FileDialog::new().pick_file() {
+                        match std::fs::read_to_string(&path)
+                            .map_err(|e| e.to_string())
+                            .and_then(|text| parse_experimental(&text, view.experimental_axis))
+                        {
+                            Ok(data) => {
+                                view.experimental = data;
+                                view.experimental_name = path
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .into_owned();
+                            }
+                            Err(e) => {
+                                crate::runtime_warning::push(ui.ctx(), "Experimental spectrum", &e)
+                            }
+                        }
                     }
-                    Err(e) => crate::runtime_warning::push(ui.ctx(), "Experimental spectrum", &e),
                 }
-            }
-        }
-        if !view.experimental.is_empty() && ui.button("Remove overlay").clicked_once() {
-            view.experimental.clear();
-        }
-    });
+                if !view.experimental.is_empty() && ui.button("Remove overlay").clicked_once() {
+                    view.experimental.clear();
+                }
+                if !view.experimental_name.is_empty() && !view.experimental.is_empty() {
+                    ui.weak(&view.experimental_name);
+                }
+            });
+            ui.weak("Two numeric columns: axis value and intensity. Comma, semicolon, and whitespace separators are accepted.");
+        },
+    );
+
     let (label, spectrum) = &spectra[view.selected];
     let calculated = match displayed(&spectrum.profile, view.axis, view.shift_ev, view.normalise) {
         Ok(points) => points,
@@ -461,7 +581,7 @@ pub fn results(ui: &mut egui::Ui, view: &mut View, spectra: &[(String, HarmonicS
     };
     let mut curves = vec![(label.as_str(), visible(&calculated).to_vec())];
     if !view.experimental.is_empty() {
-        match displayed(&view.experimental, view.axis, 0., view.normalise) {
+        match displayed(&view.experimental, view.axis, 0.0, view.normalise) {
             Ok(points) => curves.push((view.experimental_name.as_str(), points)),
             Err(error) => {
                 crate::runtime_warning::push(ui.ctx(), "Experimental spectrum display", &error);
@@ -469,14 +589,19 @@ pub fn results(ui: &mut egui::Ui, view: &mut View, spectra: &[(String, HarmonicS
             }
         }
     }
+    ui.add_space(8.0);
     ui.weak(
-        "Visualization only: axis conversion leaves sampled y values unchanged; optional peak \
-         normalization rescales y and destroys integrated-area information; no density Jacobian \
-         or area normalization is applied.",
+        "Display only: axis conversion preserves sampled y values; optional peak normalization rescales intensity.",
     );
-    plot(ui, &curves, view.axis);
-    ui.horizontal(|ui| {
-        if ui.button("Save figure…").clicked_once() {
+    ui_style::group(ui, "", |ui| {
+        plot(ui, &curves, view.axis);
+    });
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add(ui_style::primary("Save figure…"))
+            .clicked_once()
+        {
             if let Some(path) = rfd::FileDialog::new()
                 .set_file_name("vibronic_spectrum.svg")
                 .add_filter("SVG", &["svg"])
@@ -511,19 +636,19 @@ pub fn results(ui: &mut egui::Ui, view: &mut View, spectra: &[(String, HarmonicS
             }
         }
     });
-    ui.collapsing("Calculation details", |ui| {
-        ui.label(format!(
-            "0–0: {:.6} eV · {:.2} K",
-            spectrum.zero_zero_ev, spectrum.temperature
-        ));
-        ui.label(format!(
-            "Time samples: {} · Correlation weight: {:.6}",
-            spectrum.correlation.len(),
-            spectrum.integral
-        ));
-        for note in &spectrum.notes {
-            ui.label(note);
-        }
-        ui.label("Visualization only: axis conversion leaves y unchanged; optional peak normalization destroys integrated-area information; no density Jacobian or area normalization is applied. Raw computed data remain unchanged.");
-    });
+    egui::CollapsingHeader::new(egui::RichText::new("Calculation & normalization details").strong())
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.label(format!(
+                "0–0: {:.6} eV · {:.2} K",
+                spectrum.zero_zero_ev, spectrum.temperature
+            ));
+            for detail in correlation_details(spectrum) {
+                ui.label(detail);
+            }
+            for note in &spectrum.notes {
+                ui.label(note);
+            }
+            ui.weak("Visualization only: axis conversion leaves sampled y values unchanged; optional peak normalization rescales y and destroys integrated-area information; no density Jacobian or area normalization is applied. Raw computed data remain unchanged.");
+        });
 }
