@@ -2,7 +2,7 @@
 
 **Status:** **RESOLVED within the requested ranked-ensemble and reporting scope**.
 
-**Commit:** source-commit hash pending; this report is included before that commit and the hash will be inserted in a Markdown-only follow-up.
+**Commit:** `76b979fc6012da01c77cc374f54b039ebc9c5739` (source, report, and evidence; pushed to `origin/master`).
 
 *Report date: 2026-12-25.*
 
@@ -86,4 +86,4 @@ Raw logs, XYZ files, and the validation script are linked above and stored under
 
 ## Commit
 
-Pending at report creation. The resulting source-commit hash and push verification will be inserted in a Markdown-only follow-up so this report remains available before the source commit as requested.
+Source commit: `76b979fc6012da01c77cc374f54b039ebc9c5739` (`Preserve full-ensemble conformer populations`). It was pushed to `origin/master`; local HEAD, the tracking ref, and `git ls-remote origin refs/heads/master` all matched after the push. This Markdown-only follow-up records the resulting hash.
