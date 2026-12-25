@@ -4,6 +4,11 @@
 //! (cm⁻¹ for IR, nm or eV for UV-Vis) and `width` is in those same units. A
 //! Gaussian in nm is not a Gaussian in eV, so the caller is responsible for
 //! converting its peaks into the axis it wants *before* broadening them.
+//!
+//! Continuous curves use the raw intensity as **peak height**, not as an
+//! area-normalized density; their integrated area therefore depends on width.
+//! Sticks retain the raw intensity weight. Export headers state these
+//! conventions explicitly, and no axis-density Jacobian is applied implicitly.
 
 /// How a stick spectrum is turned into a continuous curve -- or not, in the
 /// `Sticks` case.
@@ -71,6 +76,30 @@ pub fn lineshape(kind: BroadeningKind, x: f64, x0: f64, height: f64, width: f64)
     }
 }
 
+/// Integrated area of one continuous peak over the whole real axis.
+///
+/// This test-only analytical reference checks the peak-height convention; it
+/// is not a normalization applied to the curve. Gaussian uses sigma and
+/// Lorentzian uses gamma (HWHM), matching [`lineshape`]. The pseudo-Voigt area
+/// is the sum of its two half-weight components. Sticks have no continuous area
+/// and return `None`; invalid or non-finite inputs also return `None`.
+#[cfg(test)]
+pub fn continuous_area(kind: BroadeningKind, height: f64, width: f64) -> Option<f64> {
+    if kind.is_sticks() || !height.is_finite() || !width.is_finite() || width <= 0.0 {
+        return None;
+    }
+    let width = width.max(1.0e-6);
+    let gaussian = height * width * (2.0 * std::f64::consts::PI).sqrt();
+    let lorentzian = height * width * std::f64::consts::PI;
+    let area = match kind {
+        BroadeningKind::Gaussian => gaussian,
+        BroadeningKind::Lorentzian => lorentzian,
+        BroadeningKind::Voigt => 0.5 * (gaussian + lorentzian),
+        BroadeningKind::Sticks => return None,
+    };
+    area.is_finite().then_some(area)
+}
+
 /// The broadened curve's height at a single `x`, summed over every peak.
 pub fn intensity_at(peaks: &[(f64, f64)], kind: BroadeningKind, width: f64, x: f64) -> f64 {
     peaks
@@ -79,8 +108,36 @@ pub fn intensity_at(peaks: &[(f64, f64)], kind: BroadeningKind, width: f64, x: f
         .sum()
 }
 
+pub const MAX_SAMPLE_POINTS: usize = 2_000_001;
+
+/// Validates peak data before plotting or export.
+pub fn validate_peaks(peaks: &[(f64, f64)]) -> Result<(), String> {
+    if peaks
+        .iter()
+        .any(|&(x, y)| !x.is_finite() || !y.is_finite())
+    {
+        Err("Spectrum peaks must have finite positions and intensities".into())
+    } else {
+        Ok(())
+    }
+}
+
+/// Validates a finite, strictly increasing sampling axis with a finite span.
+pub fn validate_axis(x_min: f64, x_max: f64) -> Result<(), String> {
+    if !x_min.is_finite()
+        || !x_max.is_finite()
+        || !(x_max > x_min)
+        || !(x_max - x_min).is_finite()
+    {
+        Err("Spectrum axis bounds must be finite with a finite, positive span".into())
+    } else {
+        Ok(())
+    }
+}
+
 /// Samples the broadened spectrum at `n_points` evenly spaced points across
-/// `[x_min, x_max]`, summing every peak's line shape.
+/// `[x_min, x_max]`, summing every peak's line shape. Invalid axes, non-finite
+/// values, sticks, and excessive allocations are errors rather than NaN plots.
 pub fn sample_spectrum(
     peaks: &[(f64, f64)],
     kind: BroadeningKind,
@@ -88,12 +145,30 @@ pub fn sample_spectrum(
     x_min: f64,
     x_max: f64,
     n_points: usize,
-) -> Vec<(f64, f64)> {
+) -> Result<Vec<(f64, f64)>, String> {
+    validate_peaks(peaks)?;
+    validate_axis(x_min, x_max)?;
+    if kind.is_sticks() {
+        return Err("Stick spectra have no continuous curve to sample".into());
+    }
+    if !width.is_finite() || width <= 0.0 {
+        return Err("Spectrum broadening width must be finite and positive".into());
+    }
     let n_points = n_points.max(2);
+    if n_points > MAX_SAMPLE_POINTS {
+        return Err(format!(
+            "Spectrum sampling requests {n_points} points; the limit is {MAX_SAMPLE_POINTS}"
+        ));
+    }
     (0..n_points)
         .map(|i| {
             let x = x_min + (x_max - x_min) * i as f64 / (n_points - 1) as f64;
-            (x, intensity_at(peaks, kind, width, x))
+            let y = intensity_at(peaks, kind, width, x);
+            if !x.is_finite() || !y.is_finite() {
+                Err("Spectrum sampling produced a non-finite axis or intensity".into())
+            } else {
+                Ok((x, y))
+            }
         })
         .collect()
 }
@@ -109,15 +184,24 @@ pub fn format_spectrum_dat(
     x_min: f64,
     x_max: f64,
     resolution: f64,
-) -> String {
-    let resolution = resolution.max(1.0e-9);
-    let n_points = (((x_max - x_min) / resolution).round() as usize).max(1) + 1;
-    let curve = sample_spectrum(peaks, kind, width, x_min, x_max, n_points);
+) -> Result<String, String> {
+    validate_axis(x_min, x_max)?;
+    if !resolution.is_finite() || resolution <= 0.0 {
+        return Err("Spectrum export resolution must be finite and positive".into());
+    }
+    let intervals = ((x_max - x_min) / resolution).round();
+    if !intervals.is_finite() || intervals > (MAX_SAMPLE_POINTS - 1) as f64 {
+        return Err(format!(
+            "Spectrum export grid exceeds the {MAX_SAMPLE_POINTS}-point limit"
+        ));
+    }
+    let n_points = (intervals as usize).max(1) + 1;
+    let curve = sample_spectrum(peaks, kind, width, x_min, x_max, n_points)?;
     let mut out = String::new();
     for (x, y) in curve {
         out.push_str(&format!("{x:.4} {y:.8}\n"));
     }
-    out
+    Ok(out)
 }
 
 /// Exports the theoretical stick spectrum as-is: one line per predicted peak,
@@ -129,6 +213,46 @@ pub fn format_spectrum_sticks(peaks: &[(f64, f64)]) -> String {
         out.push_str(&format!("{x:.4} {y:.8}\n"));
     }
     out
+}
+
+/// Formats an export with its intensity and axis conventions in the file.
+///
+/// Broadened data are explicitly peak-height visualizations, not normalized
+/// densities. Sticks remain raw intensity weights. No density Jacobian is
+/// applied to either form.
+#[allow(clippy::too_many_arguments)]
+pub fn format_spectrum_export(
+    peaks: &[(f64, f64)],
+    kind: BroadeningKind,
+    width: f64,
+    x_min: f64,
+    x_max: f64,
+    resolution: f64,
+    x_unit: &str,
+    y_unit: &str,
+) -> Result<String, String> {
+    validate_peaks(peaks)?;
+    let clean = |unit: &str| unit.replace(['\r', '\n'], " ");
+    let x_unit = clean(x_unit);
+    let y_unit = clean(y_unit);
+    if x_unit.trim().is_empty() || y_unit.trim().is_empty() {
+        return Err("Spectrum export units must not be empty".into());
+    }
+    if kind.is_sticks() {
+        return Ok(format!(
+            "# Stick spectrum: raw intensity weights, not a continuous density.\n\
+             # No axis-density Jacobian is applied.\n\
+             # x [{x_unit}]; weight [{y_unit}]\n{}",
+            format_spectrum_sticks(peaks)
+        ));
+    }
+    let data = format_spectrum_dat(peaks, kind, width, x_min, x_max, resolution)?;
+    Ok(format!(
+        "# Visualization only: raw intensity is peak height, not area-normalized density.\n\
+         # Continuous area depends on width; no axis-density Jacobian is applied.\n\
+         # Area references: Gaussian=h*sigma*sqrt(2*pi); Lorentzian=h*gamma*pi; pseudo-Voigt=their mean.\n\
+         # x [{x_unit}]; peak height [{y_unit}]\n{data}"
+    ))
 }
 
 #[cfg(test)]
@@ -144,7 +268,8 @@ mod tests {
             0.0,
             10.0,
             0.5,
-        );
+        )
+        .unwrap();
         let lines: Vec<&str> = text.lines().collect();
         // 0.0..=10.0 at 0.5 resolution: 21 points.
         assert_eq!(lines.len(), 21);
@@ -173,7 +298,8 @@ mod tests {
             200.0,
             700.0,
             0.1,
-        );
+        )
+        .unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 5001, "200..=700 at 0.1 nm");
         let first: f64 = lines[0].split(' ').next().unwrap().parse().unwrap();
@@ -186,10 +312,12 @@ mod tests {
     fn format_spectrum_dat_reflects_the_chosen_lineshape() {
         let gaussian = format_spectrum_dat(
             &[(500.0, 10.0)], BroadeningKind::Gaussian, 5.0, 495.0, 505.0, 1.0,
-        );
+        )
+        .unwrap();
         let lorentzian = format_spectrum_dat(
             &[(500.0, 10.0)], BroadeningKind::Lorentzian, 5.0, 495.0, 505.0, 1.0,
-        );
+        )
+        .unwrap();
         assert_ne!(
             gaussian, lorentzian,
             "different line shapes must export different curves"
@@ -212,6 +340,12 @@ mod tests {
         }
         assert!(lines[0].starts_with("259.5"));
         assert!(lines[2].starts_with("3534.6"));
+        assert_eq!(
+            text,
+            "259.5600 413.48000000\n\
+             1108.8600 0.00066000\n\
+             3534.6800 101.16000000\n"
+        );
     }
 
     #[test]
@@ -260,7 +394,8 @@ mod tests {
     #[test]
     fn spectrum_sampling_places_a_visible_peak_near_each_position() {
         let peaks = [(500.0, 10.0), (1500.0, 20.0)];
-        let curve = sample_spectrum(&peaks, BroadeningKind::Gaussian, 10.0, 0.0, 2000.0, 400);
+        let curve = sample_spectrum(&peaks, BroadeningKind::Gaussian, 10.0, 0.0, 2000.0, 400)
+            .unwrap();
         let (peak_x, peak_y) = curve.iter().cloned().fold((0.0, f64::MIN), |acc, p| {
             if p.1 > acc.1 { p } else { acc }
         });
@@ -270,7 +405,8 @@ mod tests {
 
     #[test]
     fn spectrum_of_no_peaks_is_flat_zero() {
-        let curve = sample_spectrum(&[], BroadeningKind::Gaussian, 10.0, 0.0, 100.0, 5);
+        let curve = sample_spectrum(&[], BroadeningKind::Gaussian, 10.0, 0.0, 100.0, 5)
+            .unwrap();
         assert!(curve.iter().all(|&(_, y)| y == 0.0));
     }
 
@@ -280,10 +416,193 @@ mod tests {
         // `sample_spectrum` for the curve; if they disagreed the markers
         // would float off the line they mark.
         let peaks = [(400.0, 1.0), (410.0, 2.0)];
-        let curve = sample_spectrum(&peaks, BroadeningKind::Voigt, 15.0, 300.0, 500.0, 201);
+        let curve = sample_spectrum(&peaks, BroadeningKind::Voigt, 15.0, 300.0, 500.0, 201)
+            .unwrap();
         for &(x, y) in &curve {
             let direct = intensity_at(&peaks, BroadeningKind::Voigt, 15.0, x);
             assert!((y - direct).abs() < 1.0e-12);
         }
+    }
+
+    fn trapezoid_area(curve: &[(f64, f64)]) -> f64 {
+        curve
+            .windows(2)
+            .map(|pair| {
+                let dx = pair[1].0 - pair[0].0;
+                0.5 * (pair[0].1 + pair[1].1) * dx
+            })
+            .sum()
+    }
+
+    #[test]
+    fn analytical_areas_match_independent_numerical_integration() {
+        for kind in [
+            BroadeningKind::Gaussian,
+            BroadeningKind::Lorentzian,
+            BroadeningKind::Voigt,
+        ] {
+            let height = 2.3;
+            let width = 1.7;
+            let expected = continuous_area(kind, height, width).unwrap();
+            let curve = sample_spectrum(
+                &[(0.0, height)],
+                kind,
+                width,
+                -2000.0,
+                2000.0,
+                200_001,
+            )
+            .unwrap();
+            let numerical = trapezoid_area(&curve);
+            let relative_error = (numerical - expected).abs() / expected.abs();
+            assert!(
+                relative_error < 0.001,
+                "{kind:?}: analytical {expected}, numerical {numerical}, relative error {relative_error}"
+            );
+        }
+    }
+
+    #[test]
+    fn peak_height_is_not_area_normalization() {
+        let narrow = continuous_area(BroadeningKind::Gaussian, 2.0, 2.0).unwrap();
+        let wide = continuous_area(BroadeningKind::Gaussian, 2.0, 4.0).unwrap();
+        assert!((wide / narrow - 2.0).abs() < 1.0e-12);
+        assert_eq!(
+            lineshape(BroadeningKind::Gaussian, 0.0, 0.0, 2.0, 2.0),
+            lineshape(BroadeningKind::Gaussian, 0.0, 0.0, 2.0, 4.0)
+        );
+        assert_eq!(continuous_area(BroadeningKind::Sticks, 2.0, 2.0), None);
+        assert_eq!(continuous_area(BroadeningKind::Gaussian, f64::NAN, 2.0), None);
+    }
+
+    #[test]
+    fn export_headers_state_the_convention_without_changing_the_data() {
+        let peaks = [(500.0, 2.0)];
+        let text = format_spectrum_export(
+            &peaks,
+            BroadeningKind::Gaussian,
+            5.0,
+            490.0,
+            510.0,
+            1.0,
+            "cm^-1",
+            "km/mol",
+        )
+        .unwrap();
+        assert!(text.starts_with("# Visualization only: raw intensity is peak height"));
+        assert!(text.contains("no axis-density Jacobian"));
+        assert!(text.contains("Area references: Gaussian=h*sigma*sqrt(2*pi)"));
+        let body = text
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        let raw = format_spectrum_dat(
+            &peaks,
+            BroadeningKind::Gaussian,
+            5.0,
+            490.0,
+            510.0,
+            1.0,
+        )
+        .unwrap();
+        assert_eq!(body, raw);
+
+        let sticks = format_spectrum_export(
+            &peaks,
+            BroadeningKind::Sticks,
+            5.0,
+            490.0,
+            510.0,
+            1.0,
+            "nm",
+            "oscillator strength",
+        )
+        .unwrap();
+        assert!(sticks.starts_with("# Stick spectrum: raw intensity weights"));
+        assert!(sticks.ends_with(&format_spectrum_sticks(&peaks)));
+    }
+
+    #[test]
+    fn nonfinite_axes_and_excessive_grids_are_errors() {
+        assert!(validate_axis(-f64::MAX, f64::MAX).is_err());
+        for (x_min, x_max) in [
+            (f64::NAN, 1.0),
+            (0.0, f64::INFINITY),
+            (f64::NEG_INFINITY, 1.0),
+            (-f64::MAX, f64::MAX),
+            (0.0, 0.0),
+            (1.0, 0.0),
+        ] {
+            assert!(
+                sample_spectrum(
+                    &[(0.5, 1.0)],
+                    BroadeningKind::Gaussian,
+                    0.1,
+                    x_min,
+                    x_max,
+                    10,
+                )
+                .is_err(),
+                "axis {x_min}..{x_max} was accepted"
+            );
+        }
+        assert!(sample_spectrum(
+            &[(0.5, 1.0)],
+            BroadeningKind::Gaussian,
+            f64::NAN,
+            0.0,
+            1.0,
+            10,
+        )
+        .is_err());
+        assert!(sample_spectrum(
+            &[(f64::NAN, 1.0)],
+            BroadeningKind::Gaussian,
+            0.1,
+            0.0,
+            1.0,
+            10,
+        )
+        .is_err());
+        assert!(sample_spectrum(
+            &[(0.0, f64::MAX), (0.0, f64::MAX)],
+            BroadeningKind::Gaussian,
+            1.0,
+            -1.0,
+            1.0,
+            3,
+        )
+        .is_err());
+        assert!(format_spectrum_dat(
+            &[(0.5, 1.0)],
+            BroadeningKind::Gaussian,
+            0.1,
+            0.0,
+            1.0,
+            f64::NAN,
+        )
+        .is_err());
+        assert!(format_spectrum_dat(
+            &[(0.5, 1.0)],
+            BroadeningKind::Gaussian,
+            0.1,
+            0.0,
+            1.0,
+            1.0e-9,
+        )
+        .is_err());
+        assert!(format_spectrum_export(
+            &[(0.5, f64::INFINITY)],
+            BroadeningKind::Sticks,
+            0.1,
+            0.0,
+            1.0,
+            0.1,
+            "eV",
+            "f",
+        )
+        .is_err());
     }
 }

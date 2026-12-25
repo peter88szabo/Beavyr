@@ -1,4 +1,12 @@
 //! Display transformations leave computed spectra unchanged and exportable.
+//!
+//! These views preserve sampled y values under axis conversion; optional peak
+//! normalization rescales y and destroys integrated-area information. They do
+//! not apply a density Jacobian or area normalization. Calculated
+//! optical profiles, Raman profiles, native ORCA data, and experimental overlays
+//! do not share one universal y convention, so the UI, CSV, and SVG label the
+//! result as visualization-only. For a true density, `D_u = D_E / |du/dE|`;
+//! applying that blindly here would be incorrect.
 use super::{thermal_spectrum::HarmonicSpectrum, CM1_TO_AU, HARTREE_TO_EV};
 use bevy_egui::egui;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -89,7 +97,14 @@ pub fn parse_experimental(text: &str, axis: Axis) -> Result<Vec<(f64, f64)>, Str
                 i + 1
             ));
         }
-        rows.push((axis.to_ev(x), y));
+        let energy = axis.to_ev(x);
+        if !energy.is_finite() {
+            return Err(format!(
+                "Experimental axis value on line {} is outside the finite eV range",
+                i + 1
+            ));
+        }
+        rows.push((energy, y));
     }
     if rows.len() < 2 {
         return Err("Experimental spectrum needs at least two numeric rows".into());
@@ -102,7 +117,16 @@ pub fn displayed(
     axis: Axis,
     shift: f64,
     normalise: bool,
-) -> Vec<(f64, f64)> {
+) -> Result<Vec<(f64, f64)>, String> {
+    if !shift.is_finite() {
+        return Err("Display energy shift must be finite".into());
+    }
+    if points
+        .iter()
+        .any(|&(x, y)| !x.is_finite() || !y.is_finite())
+    {
+        return Err("Display points must have finite axes and intensities".into());
+    }
     let scale = if normalise {
         points
             .iter()
@@ -112,19 +136,30 @@ pub fn displayed(
     } else {
         1.
     };
-    let mut out: Vec<_> = points
-        .iter()
-        .filter_map(|&(x, y)| {
-            let x = x + shift;
-            if axis == Axis::Wavelength && x <= 0. {
-                None
-            } else {
-                Some((axis.from_ev(x), y / scale))
-            }
-        })
-        .collect();
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err("Display normalization scale must be finite and positive".into());
+    }
+    let mut out = Vec::with_capacity(points.len());
+    for &(x, y) in points {
+        let shifted = x + shift;
+        if !shifted.is_finite() {
+            return Err("Display energy shift produced a non-finite axis".into());
+        }
+        if axis == Axis::Wavelength && shifted <= 0.0 {
+            continue;
+        }
+        let converted = axis.from_ev(shifted);
+        let intensity = y / scale;
+        if !converted.is_finite() || !intensity.is_finite() {
+            return Err("Display axis conversion produced non-finite data".into());
+        }
+        out.push((converted, intensity));
+    }
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
-    out
+    if out.is_empty() {
+        return Err("Display axis conversion produced no plottable points".into());
+    }
+    Ok(out)
 }
 fn visible(points: &[(f64, f64)]) -> &[(f64, f64)] {
     let peak = points.iter().map(|p| p.1.abs()).fold(0_f64, f64::max);
@@ -141,7 +176,10 @@ fn visible(points: &[(f64, f64)]) -> &[(f64, f64)] {
 }
 pub fn csv(curves: &[(&str, Vec<(f64, f64)>)], axis: Axis, shift: f64, normalised: bool) -> String {
     use std::fmt::Write;
-    let mut out=format!("# Display axis: {}\n# Calculated energy shift_eV: {shift:.10}\n# Peak-normalised: {normalised}\n# Intensities are sampled values; axis conversion does not apply a density Jacobian.\n",axis.label());
+    let mut out = format!(
+        "# Display axis: {}\n# Calculated energy shift_eV: {shift:.10}\n# Peak-normalised: {normalised}\n# Visualization only: axis conversion leaves sampled y values unchanged; optional peak normalization rescales y and destroys integrated-area information; no density Jacobian or area normalization is applied.\n",
+        axis.label()
+    );
     for (label, points) in curves {
         let _ = writeln!(out, "# {label}\nx,intensity");
         for (x, y) in points {
@@ -150,19 +188,54 @@ pub fn csv(curves: &[(&str, Vec<(f64, f64)>)], axis: Axis, shift: f64, normalise
     }
     out
 }
-fn bounds(curves: &[(&str, Vec<(f64, f64)>)]) -> (f64, f64, f64, f64) {
+fn bounds(
+    curves: &[(&str, Vec<(f64, f64)>)],
+) -> Result<(f64, f64, f64, f64), String> {
     let mut b = (f64::INFINITY, f64::NEG_INFINITY, 0_f64, 0_f64);
+    let mut has_points = false;
     for (_, points) in curves {
-        for (x, y) in points {
-            b.0 = b.0.min(*x);
-            b.1 = b.1.max(*x);
-            b.2 = b.2.min(*y);
-            b.3 = b.3.max(*y);
+        for &(x, y) in points {
+            if !x.is_finite() || !y.is_finite() {
+                return Err("Spectrum display bounds require finite points".into());
+            }
+            has_points = true;
+            b.0 = b.0.min(x);
+            b.1 = b.1.max(x);
+            b.2 = b.2.min(y);
+            b.3 = b.3.max(y);
         }
+    }
+    if !has_points {
+        return Err("Spectrum display has no points to plot or export".into());
     }
     b.1 = b.1.max(b.0 + 1e-9);
     b.3 = b.3.max(b.2 + 1e-12);
-    b
+    let x_span = b.1 - b.0;
+    let y_span = b.3 - b.2;
+    if !x_span.is_finite()
+        || x_span <= 0.0
+        || !y_span.is_finite()
+        || y_span <= 0.0
+    {
+        return Err("Spectrum display bounds must have finite, positive axis spans".into());
+    }
+    Ok(b)
+}
+fn interpolate(lo: f64, hi: f64, fraction: f64) -> Result<f64, String> {
+    if fraction <= 0.0 {
+        return Ok(lo);
+    }
+    if fraction >= 1.0 {
+        return Ok(hi);
+    }
+    // Multiply by a fraction in [0, 1] before adding the lower endpoint.
+    // This avoids the overflow in `(hi - lo) * k / n` for large finite spans.
+    let value = lo + (hi - lo) * fraction;
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err("Spectrum display tick interpolation produced non-finite data".into())
+    }
 }
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -170,13 +243,18 @@ fn escape(s: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
-pub fn svg(curves: &[(&str, Vec<(f64, f64)>)], axis: Axis, title: &str) -> String {
+pub fn svg(
+    curves: &[(&str, Vec<(f64, f64)>)],
+    axis: Axis,
+    title: &str,
+) -> Result<String, String> {
     use std::fmt::Write;
-    let (lo, hi, bottom, top) = bounds(curves);
+    let (lo, hi, bottom, top) = bounds(curves)?;
     let mut s=format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1000\" height=\"640\" viewBox=\"0 0 1000 640\"><rect width=\"1000\" height=\"640\" fill=\"white\"/><g font-family=\"sans-serif\" font-size=\"16\" fill=\"black\"><text x=\"80\" y=\"30\">{}</text><path d=\"M80 65V565H960\" fill=\"none\" stroke=\"black\"/>",escape(title));
     for k in 0..=5 {
-        let x = lo + (hi - lo) * k as f64 / 5.;
-        let y = bottom + (top - bottom) * k as f64 / 5.;
+        let fraction = k as f64 / 5.;
+        let x = interpolate(lo, hi, fraction)?;
+        let y = interpolate(bottom, top, fraction)?;
         let _=write!(s,"<text x=\"{}\" y=\"590\" text-anchor=\"middle\">{x:.3}</text><text x=\"72\" y=\"{}\" text-anchor=\"end\">{y:.3}</text>",80+176*k,570-100*k);
     }
     for (k, (label, points)) in curves.iter().enumerate() {
@@ -196,16 +274,29 @@ pub fn svg(curves: &[(&str, Vec<(f64, f64)>)], axis: Axis, title: &str) -> Strin
     }
     let _ = write!(
         s,
-        "<text x=\"520\" y=\"625\" text-anchor=\"middle\">{}</text></g></svg>",
+        "<text x=\"520\" y=\"625\" text-anchor=\"middle\">{}</text><text x=\"960\" y=\"625\" text-anchor=\"end\" font-size=\"12\">visualization only; no density Jacobian</text><text x=\"960\" y=\"610\" text-anchor=\"end\" font-size=\"12\">optional peak normalization destroys integrated area</text></g></svg>",
         axis.label()
     );
-    s
+    Ok(s)
 }
 pub fn plot(ui: &mut egui::Ui, curves: &[(&str, Vec<(f64, f64)>)], axis: Axis) {
-    let (lo, hi, bottom, top) = bounds(curves);
-    if !lo.is_finite() {
-        return;
-    }
+    let (lo, hi, bottom, top) = match bounds(curves) {
+        Ok(bounds) => bounds,
+        Err(error) => {
+            ui.colored_label(egui::Color32::from_rgb(220, 80, 80), error);
+            return;
+        }
+    };
+    let ticks = (0..=4)
+        .map(|k| interpolate(lo, hi, k as f64 / 4.))
+        .collect::<Result<Vec<_>, _>>();
+    let ticks = match ticks {
+        Ok(ticks) => ticks,
+        Err(error) => {
+            ui.colored_label(egui::Color32::from_rgb(220, 80, 80), error);
+            return;
+        }
+    };
     let (whole, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width().max(260.), 270.),
         egui::Sense::hover(),
@@ -225,8 +316,7 @@ pub fn plot(ui: &mut egui::Ui, curves: &[(&str, Vec<(f64, f64)>)], axis: Axis) {
     };
     painter.line_segment([rect.left_top(), rect.left_bottom()], (1., text));
     painter.line_segment([rect.left_bottom(), rect.right_bottom()], (1., text));
-    for k in 0..=4 {
-        let x = lo + (hi - lo) * k as f64 / 4.;
+    for x in ticks {
         painter.text(
             position(x, bottom) + egui::vec2(0., 5.),
             egui::Align2::CENTER_TOP,
@@ -362,14 +452,28 @@ pub fn results(ui: &mut egui::Ui, view: &mut View, spectra: &[(String, HarmonicS
         }
     });
     let (label, spectrum) = &spectra[view.selected];
-    let calculated = displayed(&spectrum.profile, view.axis, view.shift_ev, view.normalise);
+    let calculated = match displayed(&spectrum.profile, view.axis, view.shift_ev, view.normalise) {
+        Ok(points) => points,
+        Err(error) => {
+            crate::runtime_warning::push(ui.ctx(), "Spectrum display", &error);
+            return;
+        }
+    };
     let mut curves = vec![(label.as_str(), visible(&calculated).to_vec())];
     if !view.experimental.is_empty() {
-        curves.push((
-            view.experimental_name.as_str(),
-            displayed(&view.experimental, view.axis, 0., view.normalise),
-        ));
+        match displayed(&view.experimental, view.axis, 0., view.normalise) {
+            Ok(points) => curves.push((view.experimental_name.as_str(), points)),
+            Err(error) => {
+                crate::runtime_warning::push(ui.ctx(), "Experimental spectrum display", &error);
+                return;
+            }
+        }
     }
+    ui.weak(
+        "Visualization only: axis conversion leaves sampled y values unchanged; optional peak \
+         normalization rescales y and destroys integrated-area information; no density Jacobian \
+         or area normalization is applied.",
+    );
     plot(ui, &curves, view.axis);
     ui.horizontal(|ui| {
         if ui.button("Save figure…").clicked_once() {
@@ -378,8 +482,15 @@ pub fn results(ui: &mut egui::Ui, view: &mut View, spectra: &[(String, HarmonicS
                 .add_filter("SVG", &["svg"])
                 .save_file()
             {
-                if let Err(e) = std::fs::write(path, svg(&curves, view.axis, label)) {
-                    crate::runtime_warning::push(ui.ctx(), "Save figure", &e.to_string());
+                match svg(&curves, view.axis, label) {
+                    Ok(figure) => {
+                        if let Err(e) = std::fs::write(path, figure) {
+                            crate::runtime_warning::push(ui.ctx(), "Save figure", &e.to_string());
+                        }
+                    }
+                    Err(error) => {
+                        crate::runtime_warning::push(ui.ctx(), "Save figure", &error);
+                    }
                 }
             }
         }
@@ -400,5 +511,19 @@ pub fn results(ui: &mut egui::Ui, view: &mut View, spectra: &[(String, HarmonicS
             }
         }
     });
-    ui.collapsing("Calculation details",|ui|{ui.label(format!("0–0: {:.6} eV · {:.2} K",spectrum.zero_zero_ev,spectrum.temperature));ui.label(format!("Time samples: {} · Correlation weight: {:.6}",spectrum.correlation.len(),spectrum.integral));for note in &spectrum.notes{ui.label(note);}ui.label("Axis conversion preserves sampled intensities, not spectral densities. Raw computed data remain unchanged.");});
+    ui.collapsing("Calculation details", |ui| {
+        ui.label(format!(
+            "0–0: {:.6} eV · {:.2} K",
+            spectrum.zero_zero_ev, spectrum.temperature
+        ));
+        ui.label(format!(
+            "Time samples: {} · Correlation weight: {:.6}",
+            spectrum.correlation.len(),
+            spectrum.integral
+        ));
+        for note in &spectrum.notes {
+            ui.label(note);
+        }
+        ui.label("Visualization only: axis conversion leaves y unchanged; optional peak normalization destroys integrated-area information; no density Jacobian or area normalization is applied. Raw computed data remain unchanged.");
+    });
 }

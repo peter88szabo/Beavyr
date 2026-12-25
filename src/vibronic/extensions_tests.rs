@@ -34,11 +34,42 @@ fn experimental_data_units_and_invalid_rows() {
 #[test]
 fn display_shift_and_normalisation_leave_originals_unchanged() {
     let original = vec![(2., 3.), (3., 6.)];
-    let displayed = spectrum_view::displayed(&original, Axis::Ev, 0.5, true);
+    let displayed = spectrum_view::displayed(&original, Axis::Ev, 0.5, true).unwrap();
     assert_eq!(displayed, vec![(2.5, 0.5), (3.5, 1.)]);
     assert_eq!(original, vec![(2., 3.), (3., 6.)]);
     let csv = spectrum_view::csv(&[("Computed", displayed)], Axis::Ev, 0.5, true);
     assert!(csv.contains("shift_eV: 0.5000000000"));
+    assert!(csv.contains("Visualization only"));
+    assert!(csv.contains("no density Jacobian or area normalization"));
+    assert!(csv.contains("destroys integrated-area information"));
+}
+#[test]
+fn display_and_experimental_axes_reject_nonfinite_values() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(spectrum_view::displayed(&[(bad, 1.0)], Axis::Ev, 0.0, false).is_err());
+        assert!(spectrum_view::displayed(&[(2.0, 1.0)], Axis::Ev, bad, false).is_err());
+    }
+    assert!(spectrum_view::displayed(&[(2.0, f64::NAN)], Axis::Ev, 0.0, false).is_err());
+    let smallest_positive = f64::from_bits(1);
+    assert!(
+        spectrum_view::displayed(&[(smallest_positive, 1.0)], Axis::Wavelength, 0.0, false)
+            .is_err()
+    );
+    assert!(
+        spectrum_view::displayed(&[(1.0e308, 1.0)], Axis::Wavenumber, 0.0, false).is_err()
+    );
+    let overflowing_wavelength = format!("{smallest_positive:e},1\n500,2");
+    assert!(spectrum_view::parse_experimental(&overflowing_wavelength, Axis::Wavelength).is_err());
+    assert!(
+        spectrum_view::displayed(
+            &[(1.0, 1.0), (2.0, 2.0)],
+            Axis::Wavelength,
+            -3.0,
+            false,
+        )
+        .is_err()
+    );
+    assert!(spectrum_view::displayed(&[], Axis::Ev, 0.0, false).is_err());
 }
 #[test]
 fn svg_export_escapes_labels_and_has_both_series() {
@@ -46,11 +77,58 @@ fn svg_export_escapes_labels_and_has_both_series() {
         ("A&B <test>", vec![(1., 0.), (2., 1.)]),
         ("Experiment", vec![(1., 0.2), (2., 0.5)]),
     ];
-    let svg = spectrum_view::svg(&curves, Axis::Ev, "<spectrum>");
+    let svg = spectrum_view::svg(&curves, Axis::Ev, "<spectrum>").unwrap();
     assert!(svg.contains("&lt;spectrum&gt;"));
     assert!(svg.contains("A&amp;B &lt;test&gt;"));
     assert_eq!(svg.matches("<polyline").count(), 2);
+    assert!(svg.contains("visualization only; no density Jacobian"));
+    assert!(svg.contains("optional peak normalization destroys integrated area"));
     assert!(svg.ends_with("</svg>"));
+}
+#[test]
+fn svg_rejects_empty_nonfinite_and_degenerate_axes() {
+    assert!(spectrum_view::svg(&[], Axis::Ev, "empty").is_err());
+    assert!(
+        spectrum_view::svg(
+            &[("nonfinite", vec![(f64::NAN, 0.0), (1.0, 1.0)])],
+            Axis::Ev,
+            "nonfinite",
+        )
+        .is_err()
+    );
+    assert!(
+        spectrum_view::svg(
+            &[("constant", vec![(1.0e20, 0.0), (1.0e20, 1.0)])],
+            Axis::Ev,
+            "constant",
+        )
+        .is_err()
+    );
+    assert!(
+        spectrum_view::svg(
+            &[(
+                "infinite span",
+                vec![(-f64::MAX, 0.0), (f64::MAX, 1.0)],
+            )],
+            Axis::Ev,
+            "infinite span",
+        )
+        .is_err()
+    );
+}
+#[test]
+fn svg_interpolation_handles_finite_extreme_spans() {
+    let svg = spectrum_view::svg(
+        &[("finite", vec![(-f64::MAX, 0.0), (0.0, 1.0)])],
+        Axis::Ev,
+        "finite",
+    )
+    .unwrap();
+    let first_interior_tick = -f64::MAX + f64::MAX * (1.0 / 5.0);
+    assert!(svg.contains(&format!("{first_interior_tick:.3}")));
+    assert!(!svg.contains(">inf</text>"));
+    assert!(!svg.contains(">-inf</text>"));
+    assert!(!svg.contains(">NaN</text>"));
 }
 #[test]
 fn property_import_checks_geometry_units_and_projects_derivatives() {

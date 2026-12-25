@@ -99,6 +99,7 @@ pub fn parse_spectrum(text: &str, temperature: f64) -> Result<HarmonicSpectrum, 
         integral: f64::NAN,
         notes: vec![
             "Native ORCA ESD intensities; see the retained output for units and rates.".into(),
+            "Native x values were converted from cm^-1 to eV; native y intensities were not converted to an area-normalized density or rescaled by a Jacobian.".into(),
         ],
     })
 }

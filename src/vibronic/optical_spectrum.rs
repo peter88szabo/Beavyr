@@ -103,5 +103,8 @@ pub fn calculate_with_dipole(
     for p in &mut spectrum.profile {
         p.1 /= area;
     }
+    spectrum.notes.push(
+        "Internal y values are a relative density per eV, normalized to unit rectangle-rule area on the retained positive-energy grid.".into(),
+    );
     Ok(spectrum)
 }

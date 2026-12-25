@@ -5,7 +5,7 @@
 //! analytically rather than by comparison with a stored profile.
 
 use super::band_shape::{vibronic_band, BandKind};
-use super::{FranckCondonAnalysis, ModeActivity, CM1_TO_AU};
+use super::{FranckCondonAnalysis, ModeActivity, CM1_TO_AU, HARTREE_TO_EV};
 
 /// Builds an analysis directly from `(frequency, Huang-Rhys)` pairs, filling
 /// the other fields consistently. Only `frequency_cm1` and `huang_rhys` reach
@@ -200,9 +200,9 @@ fn modes_combine_multiplicatively() {
     );
 }
 
-/// The profile is normalised, whatever the displacements.
+/// The profile contains normalized bin probabilities, not a continuous density.
 #[test]
-fn the_profile_integrates_to_one() {
+fn bin_probabilities_sum_to_one_and_ev_conversion_preserves_them() {
     let band = vibronic_band(
         &analysis(&[(300.0, 3.5), (900.0, 1.0)]),
         0.1,
@@ -212,7 +212,20 @@ fn the_profile_integrates_to_one() {
     )
     .unwrap();
     let total: f64 = band.profile.iter().map(|(_, i)| i).sum();
-    assert!((total - 1.0).abs() < 1e-10, "total intensity {total}");
+    assert!((total - 1.0).abs() < 1e-10, "total probability {total}");
+
+    let profile_ev = band.profile_ev();
+    let total_ev: f64 = profile_ev.iter().map(|(_, i)| i).sum();
+    assert!(
+        (total_ev - 1.0).abs() < 1e-10,
+        "axis conversion changed the total probability to {total_ev}"
+    );
+    for (&(energy, probability), &(energy_ev, probability_ev)) in
+        band.profile.iter().zip(&profile_ev)
+    {
+        assert_eq!(probability_ev, probability);
+        assert!((energy_ev - energy * HARTREE_TO_EV).abs() < 1e-12);
+    }
 }
 
 /// Nonsense arguments are refused rather than producing an empty or infinite

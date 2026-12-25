@@ -2,6 +2,13 @@
 //!
 //! Nothing here knows about ORCA. A parser for another program fills the same
 //! structures, and the UI only ever sees these.
+//!
+//! The peak lists below contain integrated **stick weights**, not sampled
+//! densities. Their intensities therefore stay equal on nm and eV axes. For a
+//! true density `D_E` per eV, conversion to wavelength instead requires
+//! `D_nm = D_E * E^2 / EV_NM`; the inverse is `D_E = D_nm * wavelength^2 /
+//! EV_NM`. Those Jacobians are deliberately not applied to stick weights or
+//! to the explicitly visualization-only peak-height plots.
 
 use std::path::PathBuf;
 
@@ -173,8 +180,9 @@ impl TddftResult {
     }
 
     /// `(wavelength_nm, oscillator_strength)` for every state that has an
-    /// intensity. Dark states stay in the list -- they contribute a zero-height
-    /// peak, which is correct, and keeps peak indices lined up with the table.
+    /// intensity. These are integrated stick weights, not densities per nm.
+    /// Dark states stay in the list -- they contribute a zero-height peak,
+    /// which is correct, and keeps peak indices lined up with the table.
     pub fn peaks_nm(&self) -> Vec<(f64, f64)> {
         self.states
             .iter()
@@ -182,7 +190,9 @@ impl TddftResult {
             .collect()
     }
 
-    /// The same peaks against an energy axis.
+    /// The same integrated stick weights against an energy axis. Equality with
+    /// `peaks_nm` is intentional for sticks and must not be generalized to
+    /// sampled spectral densities.
     pub fn peaks_ev(&self) -> Vec<(f64, f64)> {
         self.states
             .iter()
@@ -200,11 +210,14 @@ impl TddftResult {
     }
 }
 
-/// A transition energy in eV as a wavelength in nm. Zero and negative energies
-/// have no wavelength; they are reported as zero rather than an infinity that
-/// would blow up an axis range.
+/// A transition energy in eV as a wavelength in nm. Finite zero and negative
+/// energies retain the legacy zero sentinel; non-finite input returns NaN so it
+/// cannot be mistaken for a physical zero wavelength. Plot validation rejects
+/// both sentinels instead of silently drawing an invalid transition.
 pub fn ev_to_nm(energy_ev: f64) -> f64 {
-    if energy_ev > 0.0 {
+    if !energy_ev.is_finite() {
+        f64::NAN
+    } else if energy_ev > 0.0 {
         EV_NM / energy_ev
     } else {
         0.0
@@ -334,15 +347,31 @@ mod tests {
     }
 
     #[test]
-    fn nm_and_ev_peaks_describe_the_same_states_in_the_same_order() {
+    fn nm_and_ev_stick_weights_describe_the_same_states_in_the_same_order() {
         let r = result(vec![state(1, 1.9, Some(0.1)), state(2, 3.1, Some(0.2))]);
         let nm = r.peaks_nm();
         let ev = r.peaks_ev();
         assert_eq!(nm.len(), ev.len());
         for (i, ((x_nm, y_nm), (x_ev, y_ev))) in nm.iter().zip(&ev).enumerate() {
-            assert_eq!(y_nm, y_ev, "intensity differs at {i}");
+            // Integrated stick weights need no density Jacobian.
+            assert_eq!(y_nm, y_ev, "stick weight differs at {i}");
             assert!((x_nm - ev_to_nm(*x_ev)).abs() < 1.0e-9);
         }
+    }
+
+    #[test]
+    fn density_jacobian_reference_round_trips_without_changing_stick_weights() {
+        let energy_ev = 2.5;
+        let wavelength_nm = ev_to_nm(energy_ev);
+        let density_ev = 3.25;
+        let density_nm = density_ev * energy_ev * energy_ev / EV_NM;
+        let round_trip = density_nm * wavelength_nm * wavelength_nm / EV_NM;
+        assert!((round_trip - density_ev).abs() < 1.0e-12);
+
+        let r = result(vec![state(1, energy_ev, Some(0.4))]);
+        assert_eq!(r.peaks_nm()[0].1, 0.4);
+        assert_eq!(r.peaks_ev()[0].1, 0.4);
+        assert_ne!(r.peaks_nm()[0].1, density_nm);
     }
 
     /// A 400 nm photon is 3.0996 eV; the round trip must not drift.
@@ -357,5 +386,12 @@ mod tests {
     fn a_nonpositive_energy_has_no_wavelength_rather_than_an_infinite_one() {
         assert_eq!(ev_to_nm(0.0), 0.0);
         assert_eq!(ev_to_nm(-1.0), 0.0);
+    }
+
+    #[test]
+    fn nonfinite_energies_never_become_zero_wavelengths() {
+        for energy in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(ev_to_nm(energy).is_nan(), "energy {energy}");
+        }
     }
 }

@@ -6,7 +6,9 @@
 
 use bevy_egui::egui;
 
-use super::broadening::{intensity_at, sample_spectrum, BroadeningKind};
+use super::broadening::{
+    intensity_at, sample_spectrum, validate_axis, validate_peaks, BroadeningKind,
+};
 
 const AXIS_LABEL_SIZE: f32 = 13.0;
 const AXIS_TITLE_SIZE: f32 = 16.0;
@@ -182,15 +184,25 @@ pub fn draw_spectrum(
     hover_label: &dyn Fn(usize) -> String,
 ) {
     let x_min = axis.x_min;
-    let x_max = axis.x_max.max(axis.x_min + 1.0e-6);
+    let x_max = axis.x_max;
     let is_sticks = kind.is_sticks();
+    if let Err(error) = validate_axis(x_min, x_max).and_then(|_| validate_peaks(peaks)) {
+        ui.colored_label(egui::Color32::from_rgb(220, 80, 80), error);
+        return;
+    }
 
     // Sticks have no continuous curve to sample; the plot's y-scale then comes
     // straight from the raw intensities instead of a broadened curve's peak.
     let curve = if is_sticks {
         Vec::new()
     } else {
-        sample_spectrum(peaks, kind, width, x_min, x_max, CURVE_POINTS)
+        match sample_spectrum(peaks, kind, width, x_min, x_max, CURVE_POINTS) {
+            Ok(curve) => curve,
+            Err(error) => {
+                ui.colored_label(egui::Color32::from_rgb(220, 80, 80), error);
+                return;
+            }
+        }
     };
     let max_y = if is_sticks {
         peaks.iter().map(|&(_, y)| y).fold(0.0f64, f64::max)
@@ -267,10 +279,19 @@ pub fn draw_spectrum(
         // Peak markers sit at the *curve's* height at that position, not the
         // peak's raw intensity, so a hover near a marker lands on what is
         // actually visible.
-        peak_points = peaks
-            .iter()
-            .map(|&(x, _)| to_screen(x, intensity_at(peaks, kind, width, x)))
-            .collect();
+        let mut points = Vec::with_capacity(peaks.len());
+        for &(x, _) in peaks {
+            let y = intensity_at(peaks, kind, width, x);
+            if !y.is_finite() {
+                ui.colored_label(
+                    egui::Color32::from_rgb(220, 80, 80),
+                    "Spectrum peak evaluation produced a non-finite intensity",
+                );
+                return;
+            }
+            points.push(to_screen(x, y));
+        }
+        peak_points = points;
         for &p in &peak_points {
             painter.circle_filled(p, 2.5, line_color);
         }

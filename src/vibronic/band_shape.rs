@@ -71,8 +71,9 @@ pub struct VibronicBand {
     pub vertical_energy: f64,
     /// Total reorganisation energy `lambda`, in hartree.
     pub reorganisation: f64,
-    /// Energies in hartree and the band intensity at each, normalised so the
-    /// total integrated intensity is one.
+    /// Energies in hartree and normalized bin probabilities at each center.
+    /// The probabilities sum to one; they are not a continuous density per
+    /// hartree and must not be integrated without the bin-width convention.
     pub profile: Vec<(f64, f64)>,
     /// Spacing of the energy grid, in hartree.
     pub resolution: f64,
@@ -103,7 +104,9 @@ impl VibronicBand {
         self.profile.iter().map(|(e, i)| e * i).sum::<f64>() / total
     }
 
-    /// The profile in electron-volts, for plotting.
+    /// The profile in electron-volts, for plotting. Only bin centers are
+    /// converted; bin probabilities are copied unchanged. No density Jacobian
+    /// applies because these values are probabilities, not densities per hartree.
     pub fn profile_ev(&self) -> Vec<(f64, f64)> {
         const HARTREE_TO_EV: f64 = 27.211_386_245_988;
         self.profile

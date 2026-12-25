@@ -139,6 +139,9 @@ impl Output {
         for note in &self.notes {
             let _ = writeln!(text, "# {note}");
         }
+        text.push_str(
+            "# Intensity conventions are spectrum-specific; see spectrum notes. Do not assume a common density or area convention; no universal axis-density Jacobian is applied.\n",
+        );
         if !self.raman_lines.is_empty() {
             text.push_str("laser_nm,modes,shift_cm-1,scattering_strength\n");
             for l in &self.raman_lines {

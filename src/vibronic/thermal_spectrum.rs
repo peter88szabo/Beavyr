@@ -27,9 +27,14 @@ impl Default for SpectrumGrid {
 }
 #[derive(Clone, Debug)]
 pub struct HarmonicSpectrum {
+    /// Sampled `(energy_eV, intensity)` pairs. Producers define whether the
+    /// intensity is a density per eV, per cm^-1, native engine units, or another
+    /// convention; this shared type does not imply a universal density.
     pub profile: Vec<(f64, f64)>,
     pub correlation: Vec<(f64, C)>,
     pub zero_zero_ev: f64,
+    /// Energy-grid spacing in eV. Multiply by y for area only when the producing
+    /// spectrum explicitly defines y as a density per eV.
     pub spacing_ev: f64,
     pub temperature: f64,
     pub integral: f64,

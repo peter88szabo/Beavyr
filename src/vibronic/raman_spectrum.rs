@@ -251,7 +251,21 @@ pub fn calculate_with_dipole(
                 (x * CM1_TO_AU * HARTREE_TO_EV, y)
             })
             .collect();
-        spectra.push((format!("Resonance Raman · {laser:.3} nm"),HarmonicSpectrum{profile,correlation:vec![],zero_zero_ev:e00*HARTREE_TO_EV,spacing_ev:grid.spacing_cm1*CM1_TO_AU*HARTREE_TO_EV,temperature:0.,integral:f64::NAN,notes:vec!["0 K resonant KHD, one intermediate electronic state; orientationally averaged scattering factors (relative units).".into()]}));
+        spectra.push((
+            format!("Resonance Raman · {laser:.3} nm"),
+            HarmonicSpectrum {
+                profile,
+                correlation: vec![],
+                zero_zero_ev: e00 * HARTREE_TO_EV,
+                spacing_ev: grid.spacing_cm1 * CM1_TO_AU * HARTREE_TO_EV,
+                temperature: 0.,
+                integral: f64::NAN,
+                notes: vec![
+                    "0 K resonant KHD, one intermediate electronic state; orientationally averaged scattering factors (relative units).".into(),
+                    "Sampled Lorentzian weights are normalized per cm^-1 before the x axis is converted to eV; they are not a universal per-eV density.".into(),
+                ],
+            },
+        ));
     }
     Ok((spectra, lines))
 }

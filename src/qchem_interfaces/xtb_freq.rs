@@ -22,7 +22,7 @@ use ndarray::Array2;
 use crate::molecule::{atomic_mass_amu, parse_xyz_angstrom, Molecule};
 use crate::normalmode::thermofuncs::{self, ThermoResults};
 use crate::normalmode::EckartMode;
-use crate::spectrum::broadening::{format_spectrum_dat, format_spectrum_sticks, BroadeningKind};
+use crate::spectrum::broadening::{format_spectrum_export, BroadeningKind};
 use crate::spectrum::plot::{draw_spectrum, SpectrumAxis};
 use crate::trajectory::{PlaybackMode, TrajectoryFrame, TrajectoryState};
 
@@ -2984,6 +2984,10 @@ fn ir_spectrum_window(
                     );
                 });
             });
+            ui.weak(
+                "Visualization only: broadened y values are peak heights, not area-normalized \
+                 densities; sticks are raw IR intensity weights. Continuous area depends on width.",
+            );
 
             // Only the real vibrations are plotted: the six near-zero
             // translation/rotation modes and any imaginary mode are not
@@ -3011,22 +3015,22 @@ fn ir_spectrum_window(
                 + AXIS_MARGIN_CM1;
 
             if ui.button("Export .dat\u{2026}").clicked_once() {
-                // Sticks export the raw predicted (frequency, intensity)
-                // pairs as-is -- there is no continuous curve to resample,
-                // so the fixed 0.5 cm^-1 grid used for the broadened shapes
-                // does not apply here.
-                let text = if freq_panel.spectrum_broadening.is_sticks() {
-                    format_spectrum_sticks(&peaks)
-                } else {
-                    const EXPORT_RESOLUTION_CM1: f64 = 0.5;
-                    format_spectrum_dat(
-                        &peaks,
-                        freq_panel.spectrum_broadening,
-                        freq_panel.spectrum_width_cm1,
-                        x_min,
-                        x_max,
-                        EXPORT_RESOLUTION_CM1,
-                    )
+                const EXPORT_RESOLUTION_CM1: f64 = 0.5;
+                let text = match format_spectrum_export(
+                    &peaks,
+                    freq_panel.spectrum_broadening,
+                    freq_panel.spectrum_width_cm1,
+                    x_min,
+                    x_max,
+                    EXPORT_RESOLUTION_CM1,
+                    "cm^-1",
+                    "km/mol",
+                ) {
+                    Ok(text) => text,
+                    Err(error) => {
+                        eprintln!("Failed to format the IR spectrum: {error}");
+                        return;
+                    }
                 };
                 if let Some(path) = crate::recent_dir::save_file(
                     crate::recent_dir::save("ir_spectrum.dat")

@@ -14,7 +14,7 @@ use super::{SpectrumUnit, UvVisState};
 use crate::molecule::Molecule;
 use crate::qchem_interfaces::method::{basis_label, is_blocked, Severity, BASIS_GROUPS};
 use crate::qchem_interfaces::xtb_optimize::format_elapsed;
-use crate::spectrum::broadening::{format_spectrum_dat, format_spectrum_sticks, BroadeningKind};
+use crate::spectrum::broadening::{format_spectrum_export, BroadeningKind};
 use crate::spectrum::plot::{draw_spectrum, SpectrumAxis};
 
 /// The "Run Calculation" block: pick a method, say how many roots, and run.
@@ -623,6 +623,11 @@ pub fn uvvis_spectrum_window(ctx: &egui::Context, state: &mut UvVisState) {
                     ui.add(egui::DragValue::new(width).range(range).speed(speed));
                 });
             });
+            ui.weak(
+                "Visualization only: broadened y values are peak heights, not area-normalized \
+                 densities; sticks are raw oscillator-strength weights. No nm/eV density Jacobian \
+                 is applied.",
+            );
 
             let chosen = *unit;
             let current_width = chosen.width_of(*width_nm, *width_ev);
@@ -635,7 +640,13 @@ pub fn uvvis_spectrum_window(ctx: &egui::Context, state: &mut UvVisState) {
                 return;
             }
             let states = result.states_with_intensity();
-            let (x_min, x_max) = axis_range(&peaks, chosen);
+            let (x_min, x_max) = match axis_range(&peaks, chosen) {
+                Ok(range) => range,
+                Err(error) => {
+                    ui.colored_label(egui::Color32::from_rgb(220, 80, 80), error);
+                    return;
+                }
+            };
 
             if ui.button("Export .dat\u{2026}").clicked_once() {
                 export_dialog(*broadening, chosen, current_width, &peaks, x_min, x_max);
@@ -678,17 +689,33 @@ fn hover_label(st: &ExcitedState) -> String {
 /// The plotted range: the peaks plus a margin, never crossing zero. Unlike an
 /// IR spectrum there is no reason to force the axis down to zero -- a UV-Vis
 /// plot starting at 0 nm would waste almost all of its width.
-pub fn axis_range(peaks: &[(f64, f64)], unit: SpectrumUnit) -> (f64, f64) {
+pub fn axis_range(peaks: &[(f64, f64)], unit: SpectrumUnit) -> Result<(f64, f64), String> {
     let margin = unit.axis_margin();
+    if !margin.is_finite() || margin <= 0.0 {
+        return Err("Spectrum axis margin must be finite and positive".into());
+    }
+    if peaks.is_empty() {
+        return Ok((0.0, margin));
+    }
+    if peaks
+        .iter()
+        .any(|&(x, y)| !x.is_finite() || !y.is_finite() || x <= 0.0)
+    {
+        return Err(
+            "Spectrum peaks must have finite, positive positions and finite intensities".into(),
+        );
+    }
     let lo = peaks.iter().map(|&(x, _)| x).fold(f64::INFINITY, f64::min);
     let hi = peaks
         .iter()
         .map(|&(x, _)| x)
         .fold(f64::NEG_INFINITY, f64::max);
-    if !lo.is_finite() || !hi.is_finite() {
-        return (0.0, margin);
+    let lower = (lo - margin).max(0.0);
+    let upper = hi + margin;
+    if !lower.is_finite() || !upper.is_finite() || !(upper > lower) {
+        return Err("Spectrum axis range is non-finite or degenerate".into());
     }
-    ((lo - margin).max(0.0), hi + margin)
+    Ok((lower, upper))
 }
 
 fn export_dialog(
@@ -699,20 +726,21 @@ fn export_dialog(
     x_min: f64,
     x_max: f64,
 ) {
-    // Sticks export the raw predicted pairs as-is -- there is no continuous
-    // curve to resample, so the fixed grid the broadened shapes use does not
-    // apply here.
-    let text = if broadening.is_sticks() {
-        format_spectrum_sticks(peaks)
-    } else {
-        format_spectrum_dat(
-            peaks,
-            broadening,
-            width,
-            x_min,
-            x_max,
-            unit.export_resolution(),
-        )
+    let text = match format_spectrum_export(
+        peaks,
+        broadening,
+        width,
+        x_min,
+        x_max,
+        unit.export_resolution(),
+        unit.label(),
+        "oscillator strength",
+    ) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("Failed to format the UV-Vis spectrum: {error}");
+            return;
+        }
     };
     let name = format!("uv_vis_spectrum_{}.dat", unit.label());
     if let Some(path) = crate::recent_dir::save_file(
@@ -828,7 +856,7 @@ mod tests {
     fn the_nanometre_axis_brackets_every_peak() {
         let result = parsed();
         let peaks = result.peaks_nm();
-        let (lo, hi) = axis_range(&peaks, SpectrumUnit::Nanometres);
+        let (lo, hi) = axis_range(&peaks, SpectrumUnit::Nanometres).unwrap();
         // The example spans 242.4 to 640.8 nm.
         assert!((lo - 192.4).abs() < 1e-6, "got {lo}");
         assert!((hi - 690.8).abs() < 1e-6, "got {hi}");
@@ -839,7 +867,7 @@ mod tests {
     fn the_energy_axis_brackets_every_peak() {
         let result = parsed();
         let peaks = result.peaks_ev();
-        let (lo, hi) = axis_range(&peaks, SpectrumUnit::ElectronVolts);
+        let (lo, hi) = axis_range(&peaks, SpectrumUnit::ElectronVolts).unwrap();
         assert!((lo - (1.934849 - 0.5)).abs() < 1e-3, "got {lo}");
         assert!((hi - (5.115694 + 0.5)).abs() < 1e-3, "got {hi}");
     }
@@ -848,17 +876,39 @@ mod tests {
     /// which would put a nonsensical wavelength on the plot.
     #[test]
     fn the_axis_never_crosses_zero() {
-        let (lo, _) = axis_range(&[(10.0, 1.0)], SpectrumUnit::Nanometres);
+        let (lo, _) = axis_range(&[(10.0, 1.0)], SpectrumUnit::Nanometres).unwrap();
         assert_eq!(lo, 0.0);
     }
 
     #[test]
     fn an_empty_peak_list_still_gives_a_usable_range() {
-        let (lo, hi) = axis_range(&[], SpectrumUnit::Nanometres);
+        let (lo, hi) = axis_range(&[], SpectrumUnit::Nanometres).unwrap();
+        assert!(lo.is_finite() && hi.is_finite());
         assert!(
             hi > lo,
             "a degenerate axis would divide by zero when scaling"
         );
+    }
+
+    #[test]
+    fn nonfinite_or_degenerate_axis_data_are_errors() {
+        for peaks in [
+            vec![(f64::NAN, 1.0)],
+            vec![(f64::INFINITY, 1.0)],
+            vec![(f64::NEG_INFINITY, 1.0)],
+            vec![(1.0, f64::NAN)],
+            vec![(f64::MAX, 1.0)],
+            vec![(0.0, 1.0)],
+            vec![(-10.0, 1.0)],
+            vec![(-100.0, 1.0)],
+        ] {
+            assert!(
+                axis_range(&peaks, SpectrumUnit::Nanometres).is_err(),
+                "{peaks:?} was accepted"
+            );
+        }
+        assert!(axis_range(&[(-0.1, 1.0)], SpectrumUnit::ElectronVolts).is_err());
+        assert!(axis_range(&[(0.0, 1.0)], SpectrumUnit::ElectronVolts).is_err());
     }
 
     /// The hover text is what identifies a band, so it must carry the root,
