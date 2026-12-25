@@ -68,7 +68,7 @@ No status marked **PENDING** or **IN PROGRESS** may be read as resolved. The ind
 
 ## Photochemistry UI follow-up
 
-- [26 — Photochemistry and vibronic panel polish](26_photochemistry_panel_polish.md): **IMPLEMENTED AND VERIFIED; SOURCE COMMIT PENDING**. Reorganizes Franck–Condon, resonance-Raman, Duschinsky, and optical-spectrum controls; improves tables and plots; preserves export labels; and sets the requested **720-point** default width. Targeted tests: **7/7 passed**, including compact-width and real-window rectangle checks; full suite: **1,931 passed, 0 failed, 63 ignored**. Final independent review found no high/medium issues. The final narrow desktop-capture limitation is documented in the report.
+- [26 — Photochemistry and vibronic panel polish](26_photochemistry_panel_polish.md): **RESOLVED within the requested presentation scope** in `80e8da6d86591facc4e42f3c3bd136eff7f1665f`. Reorganizes Franck–Condon, resonance-Raman, Duschinsky, and optical-spectrum controls; improves tables and plots; preserves export labels; and sets the requested **720-point** default width. Targeted tests: **7/7 passed**, including compact-width and real-window rectangle checks; full suite: **1,931 passed, 0 failed, 63 ignored**. Final independent review found no high/medium issues. The final narrow desktop-capture limitation is documented in the report.
 
 ## Evidence and resource controls
 

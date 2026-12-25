@@ -2,7 +2,7 @@
 
 **Status:** **RESOLVED within the requested presentation scope; compact layout verified, with a desktop-capture limitation documented below**.
 
-**Commit:** Pending — this report is included before the source commit, as required by the reporting workflow. The resulting hash will be recorded in a Markdown-only follow-up.
+**Commit:** `80e8da6d86591facc4e42f3c3bd136eff7f1665f` (source, report, and evidence; pushed to `origin/master`).
 
 **Baseline:** `967f9c47fecde88114483faeb3828449d4d88307`
 
@@ -76,4 +76,4 @@ No numerical algorithm, Hessian/gradient processing, spectrum conversion, normal
 
 ## Commit
 
-Pending source commit and push. This section and [`00_INDEX.md`](00_INDEX.md) will be updated with the resulting hash in a Markdown-only follow-up.
+Source commit: `80e8da6d86591facc4e42f3c3bd136eff7f1665f` (`Polish photochemistry and vibronic panels`). It was pushed to `origin/master`. This Markdown-only follow-up records that hash here and in [`00_INDEX.md`](00_INDEX.md).
