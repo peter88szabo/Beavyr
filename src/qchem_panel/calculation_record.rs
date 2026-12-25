@@ -54,6 +54,10 @@ pub fn append(root: &Path, message: &str) {
     }
 }
 pub fn begin(root: &Path, r: &Request<'_>) -> Result<(), String> {
+    // This guard must precede the first directory creation and every record
+    // write. Direct callers get the same fail-closed boundary as the panel.
+    let (atoms, coords) =
+        crate::calculation_geometry::real_coordinates(r.atoms, r.coordinates_angstrom)?;
     let dir = root.join(RECORD);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let settings = ron::ser::to_string_pretty(r, ron::ser::PrettyConfig::default())
@@ -92,8 +96,6 @@ pub fn begin(root: &Path, r: &Request<'_>) -> Result<(), String> {
                 .as_secs()
         ),
     )?;
-    let (atoms, coords) =
-        crate::calculation_geometry::real_coordinates(r.atoms, r.coordinates_angstrom)?;
     write(
         &dir,
         "initial.xyz",

@@ -64,10 +64,11 @@ fn calculator_preserves_nonconvergence_after_the_bounded_restart() {
         assert!(
             crate::trajectory::parse_multi_xyz(result.trajectory_text.as_deref().unwrap()).is_ok()
         );
-        assert_eq!(
-            result.hessian_path.is_some(),
-            job == JobType::OptimizeThenFrequencies
-        );
+        assert!(result.hessian_path.is_none());
+        assert!(!result.saveable.iter().any(|(name, _)| name.contains("Hessian")));
+        if job == JobType::OptimizeThenFrequencies {
+            assert!(result.log.contains("Frequencies were skipped"));
+        }
     }
 }
 
@@ -79,6 +80,16 @@ fn calculator_preserves_a_successful_optimization_and_its_log() {
     assert_eq!(result.converged, Some(true));
     assert!(result.log.contains("converged             yes"));
     assert!(result.log.contains("Final energy by term"));
+}
+
+#[test]
+fn a_converged_combined_job_still_computes_its_hessian() {
+    let dir = RunDir::new();
+    let (atoms, positions) = water();
+    let result = run(JobType::OptimizeThenFrequencies, &dir.0, &atoms, &positions).unwrap();
+    assert_eq!(result.converged, Some(true));
+    assert!(result.hessian_path.is_some());
+    assert!(result.saveable.iter().any(|(name, _)| name.contains("Hessian")));
 }
 
 #[test]
@@ -97,6 +108,7 @@ fn single_point_reports_the_force_field_energy_without_optimizing() {
         .collect();
     let expected = topology
         .energy_breakdown(&coords, &mut Workspace::new())
+        .unwrap()
         .total()
         / HARTREE_TO_KCAL;
     let result = run(JobType::SinglePoint, &dir.0, &atoms, &positions).unwrap();

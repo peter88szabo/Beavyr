@@ -68,7 +68,7 @@ fn all_upper_and_bottom_pairs_keep_their_formula_contacts_and_vacancies() {
                 let sites = coordination::vacancies(&m);
                 assert_eq!(sites.len(), x + y, "{case}");
                 assert_eq!(first, sites.first().map(|&(_, i)| i), "{case}");
-                assert_eq!(without_dummies(&m.atoms, &m.pos).0.len(), 1 + c + h + d + j);
+                assert_eq!(without_dummies(&m.atoms, &m.pos).unwrap().0.len(), 1 + c + h + d + j);
                 let mut degree = vec![0; m.atoms.len()];
                 let mut edges = std::collections::BTreeSet::new();
                 let mut metal_contacts = 0;

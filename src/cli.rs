@@ -472,7 +472,7 @@ pub fn load_command_line_files(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
         let ok = crate::qchem_interfaces::xtb_freq::load_gradient_from_path(
-            &path, freq_panel, freq_task,
+            &path, freq_panel, freq_task, traj,
         );
         match freq_task.last_message.clone() {
             Some(message) if ok => report.ok(message),
@@ -481,6 +481,17 @@ pub fn load_command_line_files(
             None => report.failed(format!("{name}: gradient could not be read")),
         }
         if ok {
+            if let Some((atoms, pos)) = freq_task.pending_geometry.take() {
+                mol.topology = None;
+                mol.atoms = atoms;
+                mol.pos = pos;
+                mol.recompute_bonds(settings.bond_thresh_scale, settings.hbond_cutoff);
+                traj.clear_for_structure();
+                if let Some(center) = crate::ui::compute_centroid(&mol.pos) {
+                    cam.target = center;
+                }
+                ev_changed.write(crate::events::MoleculeChanged::parse_xyz(true));
+            }
             layout.open[Tab::Vibrations.index()] = true;
         }
     }

@@ -239,15 +239,19 @@ fn panel_body(
                                 }
 
                                 ui.add_space(8.0);
+                                let degrees = a
+                                    .degrees
+                                    .filter(|value| crate::measurements::valid_angle(*value))
+                                    .map(|value| format!("{value:.1}°"))
+                                    .unwrap_or_else(|| "undefined".to_string());
                                 ui.monospace(format!(
-                                    "{}({})-{}({})-{}({}) | {:.1}°",
+                                    "{}({})-{}({})-{}({}) | {degrees}",
                                     na,
                                     a.a + 1,
                                     nb,
                                     a.b + 1,
                                     nc,
                                     a.c + 1,
-                                    a.degrees
                                 ));
                                 ui.add_space(8.0);
                                 if ui.button("Delete").clicked_once() {
@@ -353,8 +357,13 @@ fn panel_body(
                                 }
 
                                 ui.add_space(8.0);
+                                let degrees = dmeas
+                                    .degrees
+                                    .filter(|value| crate::measurements::valid_dihedral(*value))
+                                    .map(|value| format!("{value:+.1}°"))
+                                    .unwrap_or_else(|| "undefined".to_string());
                                 ui.monospace(format!(
-                                    "{}({})-{}({})-{}({})-{}({}) | {:+.1}°",
+                                    "{}({})-{}({})-{}({})-{}({}) | {degrees}",
                                     na,
                                     dmeas.a + 1,
                                     nb,
@@ -363,7 +372,6 @@ fn panel_body(
                                     dmeas.c + 1,
                                     nd,
                                     dmeas.d + 1,
-                                    dmeas.degrees
                                 ));
                                 ui.add_space(8.0);
                                 if ui.button("Delete").clicked_once() {
@@ -433,7 +441,7 @@ pub fn distance_labels_overlay(
                 let p1 = mol.pos[pair.b];
                 let d = p1 - p0;
                 let len = d.length();
-                if len <= 1e-4 {
+                if !len.is_finite() || len <= 1e-4 {
                     continue;
                 }
                 let dn = d / len;
@@ -447,16 +455,26 @@ pub fn distance_labels_overlay(
 
                 let a = p0 + dn * (ri - inset_i);
                 let b = p1 - dn * (rj - inset_j);
-                if (b - a).length() <= 1e-4 {
+                let delta = b - a;
+                let length = delta.length();
+                if !a.is_finite() || !b.is_finite() || !length.is_finite() || length <= 1e-4 {
                     continue;
                 }
 
-                let mid = (a + b) * 0.5;
+                // This form cannot overflow merely because both endpoints are
+                // large and have the same sign.
+                let mid = a + delta * 0.5;
+                if !mid.is_finite() {
+                    continue;
+                }
 
                 if let Ok(screen_px) = cam.world_to_viewport(cam_xform, mid) {
+                    if !screen_px.is_finite() {
+                        continue;
+                    }
                     let pos = egui::pos2(screen_px.x, screen_px.y);
 
-                    let text = format!("{:.3}", pair.distance);
+                    let text = distance_label(pair.distance);
                     let galley = ctx.fonts_mut(|f| {
                         f.layout_no_wrap(
                             text.clone(),
@@ -470,6 +488,14 @@ pub fn distance_labels_overlay(
                 }
             }
         });
+}
+
+fn distance_label(distance: f32) -> String {
+    if crate::measurements::valid_distance(distance) {
+        format!("{distance:.3} Å")
+    } else {
+        "undefined".to_string()
+    }
 }
 
 fn pair_row(ui: &mut egui::Ui, pair: &mut MeasurePair, mol: &Molecule) -> bool {
@@ -491,7 +517,7 @@ fn pair_row(ui: &mut egui::Ui, pair: &mut MeasurePair, mol: &Molecule) -> bool {
             pair.b + 1
         ));
         ui.separator();
-        ui.monospace(format!("{:.3} Å", pair.distance));
+        ui.monospace(distance_label(pair.distance));
 
         ui.add_space(8.0);
 
@@ -528,5 +554,19 @@ fn is_highlighted_for(current: &Option<Vec<usize>>, candidate: &[usize]) -> bool
     match current {
         Some(v) => v.as_slice() == candidate,
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::distance_label;
+
+    #[test]
+    fn invalid_distances_are_labelled_undefined() {
+        assert_eq!(distance_label(1.5), "1.500 Å");
+        assert_eq!(distance_label(0.0), "0.000 Å");
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
+            assert_eq!(distance_label(invalid), "undefined");
+        }
     }
 }

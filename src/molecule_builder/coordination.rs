@@ -385,7 +385,7 @@ mod tests {
             assert_eq!(mol.atoms.len(), degree + 1);
             assert_eq!(mol.bonds.len(), degree);
             assert_eq!(vacancies(&mol).len(), degree);
-            assert_eq!(without_dummies(&mol.atoms, &mol.pos).0, ["Fe"]);
+            assert_eq!(without_dummies(&mol.atoms, &mol.pos).unwrap().0, ["Fe"]);
             let mut dots = vec![];
             for (i, &v) in mol.pos.iter().enumerate().skip(1) {
                 assert!((v.length() - 2.).abs() < 1e-5);

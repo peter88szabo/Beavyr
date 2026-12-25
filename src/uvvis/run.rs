@@ -88,7 +88,14 @@ impl SpectrumTask {
         if self.is_running() {
             return;
         }
-        let input_xyz = write_xyz_string(atoms, pos);
+        let input_xyz = match write_xyz_string(atoms, pos) {
+            Ok(text) => text,
+            Err(error) => {
+                self.last_message = Some(error);
+                self.last_is_error = true;
+                return;
+            }
+        };
         let binary = binary.to_path_buf();
         let config = config.clone();
         let reference = reference.clone();

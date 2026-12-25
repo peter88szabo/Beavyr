@@ -1,0 +1,192 @@
+2026-12-25:11:26:53,916 WARNING  [psi4.optking:38] Some dependencies such as QCElemental have not yet finished migration to pydantic v2. If issues are encountered please downgrade pydantic or upgrade QCElemental as appropriate
+2026-12-25:11:26:54,488 INFO     [psi4.optking.optwrapper:318] Creating a UserComputer
+2026-12-25:11:26:54,489 INFO     [psi4.optking.optwrapper:326] 
+    			-----------------------------------------
+
+    			 OPTKING 3.0: for geometry optimizations 
+
+    			     By R.A. King, Bethel University     
+
+    			        with contributions from          
+
+    			    A.V. Copan, J. Cayton, A. Heide      
+
+    			-----------------------------------------
+
+    
+2026-12-25:11:26:54,489 INFO     [psi4.optking.optwrapper:356] 
+		 -- Optimization Parameters --
+	GEOM_MAXITER                   =               1
+	ALG_GEOM_MAXITER               =               1
+	PRINT                          =               1
+	OPT_TYPE                       =             MIN
+	STEP_TYPE                      =             RFO
+	PROGRAM                        =            PSI4
+	STEEPEST_DESCENT_TYPE          =         OVERLAP
+	CONJUGATE_GRADIENT_TYPE        =        FLETCHER
+	OPT_COORDINATES                =        INTERNAL
+	RFO_FOLLOW_ROOT                =           False
+	RFO_ROOT                       =               0
+	ACCEPT_SYMMETRY_BREAKING       =           False
+	DYNAMIC_LVL                    =               0
+	DYNAMIC_LVL_MAX                =               0
+	IRC_STEP_SIZE                  =             0.2
+	IRC_DIRECTION                  =         FORWARD
+	IRC_POINTS                     =              20
+	IRC_MODE                       =          NORMAL
+	IRC_CONVERGENCE                =            -0.7
+	INTRAFRAG_STEP_LIMIT           =             0.5
+	INTRAFRAG_STEP_LIMIT_MIN       =           0.001
+	INTRAFRAG_STEP_LIMIT_MAX       =             1.0
+	INTERFRAG_STEP_LIMIT           =             0.5
+	INTERFRAG_STEP_LIMIT_MIN       =           0.001
+	INTERFRAG_STEP_LIMIT_MAX       =             1.0
+	ENSURE_BT_CONVERGENCE          =           False
+	SIMPLE_STEP_SCALING            =           False
+	CONSECUTIVE_BACKSTEPS          =               0
+	RFO_NORMALIZATION_MAX          =             100
+	RSRFO_ALPHA_MAX                =     100000000.0
+	PRINT_TRAJECTORY_XYZ_FILE      =           False
+	WRITE_TRAJECTORY               =           False
+	FROZEN_DISTANCE                =                
+	FROZEN_BEND                    =                
+	FROZEN_DIHEDRAL                =                
+	FROZEN_OOFP                    =                
+	FROZEN_CARTESIAN               =                
+	FREEZE_ALL_DIHEDRALS           =           False
+	UNFREEZE_DIHEDRALS             =                
+	RANGED_DISTANCE                =                
+	RANGED_BEND                    =                
+	RANGED_DIHEDRAL                =                
+	RANGED_OOFP                    =                
+	RANGED_CARTESIAN               =                
+	EXT_FORCE_DISTANCE             =                
+	EXT_FORCE_BEND                 =                
+	EXT_FORCE_DIHEDRAL             =                
+	EXT_FORCE_OOFP                 =                
+	EXT_FORCE_CARTESIAN            =                
+	G_CONVERGENCE                  =           QCHEM
+	MAX_FORCE_G_CONVERGENCE        =          0.0003
+	RMS_FORCE_G_CONVERGENCE        =          0.0003
+	MAX_ENERGY_G_CONVERGENCE       =           1e-06
+	MAX_DISP_G_CONVERGENCE         =          0.0012
+	RMS_DISP_G_CONVERGENCE         =          0.0012
+	FLEXIBLE_G_CONVERGENCE         =           False
+	HESS_UPDATE                    =            BFGS
+	HESS_UPDATE_USE_LAST           =               4
+	HESS_UPDATE_LIMIT              =            True
+	HESS_UPDATE_LIMIT_MAX          =             1.0
+	HESS_UPDATE_LIMIT_SCALE        =             0.5
+	HESS_UPDATE_DEN_TOL            =           1e-07
+	HESS_UPDATE_DQ_TOL             =             0.5
+	CART_HESS_READ                 =           False
+	HESSIAN_FILE                   =               .
+	FULL_HESS_EVERY                =              -1
+	INTRAFRAG_HESS                 =        SCHLEGEL
+	H_GUESS_EVERY                  =           False
+	BT_MAX_ITER                    =              25
+	BT_DX_CONV                     =           1e-07
+	BT_DX_RMS_CHANGE_CONV          =           1e-12
+	BT_PINV_RCOND                  =           1e-06
+	FRAG_MODE                      =          SINGLE
+	FRAG_REF_ATOMS                 =              []
+	FREEZE_INTRAFRAG               =           False
+	INTERFRAG_MODE                 =           FIXED
+	ADD_AUXILIARY_BONDS            =           False
+	AUXILIARY_BOND_FACTOR          =             2.5
+	INTERFRAG_DIST_INV             =           False
+	INTERFRAG_COLLINEAR_TOL        =            0.01
+	INTERFRAG_COORDS               =              []
+	INTERFRAG_HESS                 =         DEFAULT
+	COVALENT_CONNECT               =             1.3
+	INTERFRAGMENT_CONNECT          =             1.8
+	H_BOND_CONNECT                 =             4.3
+	INCLUDE_OOFP                   =           False
+	TEST_B                         =           False
+	TEST_DERIVATIVE_B              =           False
+	LINESEARCH_STEP                =             0.1
+	LINESEARCH                     =           False
+	SD_HESSIAN                     =             1.0
+	FIX_VAL_NEAR_PI                =            1.57
+	V3D_TORS_ANGLE_LIM             =           0.017
+	V3D_TORS_COS_TOL               =           1e-10
+	LINEAR_BEND_THRESHOLD          =            3.05
+	SMALL_BEND_FIX_THRESHOLD       =            0.35
+	REDUNDANT_EVAL_TOL             =           1e-10
+	LINEAR_ALGEBRA_TOL             =           1e-10
+
+
+2026-12-25:11:26:54,965 INFO     [psi4.optking.opt_helper:165] Molsys:
+
+	                            ===> Fragment 1 <== 
+
+	 Z (Atomic Numbers)          Masses                          Geom                  
+	       1.000000             1.007825          0.00000000  0.00000000  0.00000000   
+	       1.000000             1.007825          0.00000000  0.00000000  1.39839733   
+
+	 - Coordinate -           - BOHR/RAD -       - ANG/DEG -
+	 R(1,2)           =         1.398397           0.740000
+
+2026-12-25:11:26:55,1 INFO     [psi4.driver.task_planner:259] PLANNING Atomic:  keywords={'GEOM_MAXITER': 1, 'function_kwargs': {}}
+2026-12-25:11:26:55,4 INFO     [psi4.driver.driver:644] Compute gradient(): method=scf, basis=sto-3g, molecule=default, nre=0.7151043387432432
+2026-12-25:11:26:55,260 INFO     [psi4.driver.driver:647] Return gradient(): -1.1167833178830708
+2026-12-25:11:26:55,261 INFO     [psi4.driver.driver:648] [[-0.00000000  0.00000000 -0.02768393]
+ [ 0.00000000  0.00000000  0.02768393]]
+2026-12-25:11:26:55,265 INFO     [psi4.optking.molsys:949] Projected (PHP) Hessian matrix
+	   0.391394
+
+2026-12-25:11:26:55,265 INFO     [psi4.optking.opt_helper:183] 
+	         Geometry (au)                                       Gradient (au)
+   0.0000000000   0.0000000000   0.0000000000		  -0.0000000000   0.0000000000  -0.0276839308
+   0.0000000000   0.0000000000   1.3983973328		   0.0000000000   0.0000000000   0.0276839308
+
+2026-12-25:11:26:55,266 INFO     [psi4.optking.stepAlgorithms:929] 	Using RFO solution 1.
+2026-12-25:11:26:55,266 INFO     [psi4.optking.displace:100] 	Determining Cartesian step for fragment 1.
+2026-12-25:11:26:55,267 INFO     [psi4.optking.displace:415] 	Successfully converged to displaced geometry.
+2026-12-25:11:26:55,267 INFO     [psi4.optking.displace:416] 	RMS(dx):  0.000e+00 	Max(dx):  0.000e+00 	RMS(dq):  0.000e+00
+2026-12-25:11:26:55,267 INFO     [psi4.optking.displace:172] 
+
+	        --- Internal Coordinate Step in ANG or DEG, aJ/ANG or AJ/DEG ---
+	-------------------------------------------------------------------------------
+	           Coordinate      Previous         Force          Change          New 
+	           ----------      --------        ------          ------        ------
+	               R(1,2)       0.74000       -0.22808       -0.03724       0.70276
+	-------------------------------------------------------------------------------
+
+2026-12-25:11:26:55,267 INFO     [psi4.optking.stepAlgorithms:113] 	|target step| :    0.0703812095
+2026-12-25:11:26:55,267 INFO     [psi4.optking.stepAlgorithms:114] 	gradient     :   -0.0276839308
+2026-12-25:11:26:55,267 INFO     [psi4.optking.stepAlgorithms:115] 	hessian      :    0.3913942128
+2026-12-25:11:26:55,267 INFO     [psi4.optking.stepAlgorithms:113] 	|target step| :    0.0703812095
+2026-12-25:11:26:55,268 INFO     [psi4.optking.stepAlgorithms:114] 	gradient     :   -0.0276839308
+2026-12-25:11:26:55,268 INFO     [psi4.optking.stepAlgorithms:115] 	hessian      :    0.3913942128
+2026-12-25:11:26:55,268 INFO     [psi4.optking.stepAlgorithms:206] 	Norm of achieved step-size    0.0703812095
+2026-12-25:11:26:55,268 INFO     [psi4.optking.stepAlgorithms:208] 	Norm of achieved step-size (cart):    0.0497670305
+2026-12-25:11:26:55,268 INFO     [psi4.optking.opt_helper:165] Molsys:
+
+	                            ===> Fragment 1 <== 
+
+	 Z (Atomic Numbers)          Masses                          Geom                  
+	       1.000000             1.007825          0.00000000  0.00000000  0.03519060   
+	       1.000000             1.007825          0.00000000  0.00000000  1.36320673   
+
+	 - Coordinate -           - BOHR/RAD -       - ANG/DEG -
+	 R(1,2)           =         1.328016           0.702756
+
+2026-12-25:11:26:55,269 INFO     [psi4.optking.convcheck:76] Performing convergence check.
+2026-12-25:11:26:55,269 INFO     [psi4.optking.convcheck:282] 
+	                                 ==> Convergence Check <==                                  
+    
+	Measures of convergence in internal coordinates in au.
+    
+	Criteria marked as inactive (o), active & met (*), and active & unmet ( ).
+
+	----------------------------------------------------------------------------------------------~
+	   Step    Total Energy     Delta E     Max Force     RMS Force      Max Disp      RMS Disp   ~
+	----------------------------------------------------------------------------------------------~
+	  Convergence Criteria     1.00e-06 *    3.00e-04 *             o    1.20e-03 *             o~
+	----------------------------------------------------------------------------------------------~
+	     1      -1.11678332   -1.12e+00      2.77e-02      2.77e-02 o    7.04e-02      7.04e-02 o  ~
+	----------------------------------------------------------------------------------------------
+
+
+2026-12-25:11:26:55,269 INFO     [psi4.optking.stepAlgorithms:296] 	Convergence check returned False

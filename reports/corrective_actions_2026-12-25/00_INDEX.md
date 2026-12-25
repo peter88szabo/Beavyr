@@ -46,7 +46,7 @@ A passing test suite is not treated as proof that every scientific use case is c
 
 These are called fixes 1, 2, 3, and 4 in the latest request.
 
-- `18_input_validation_fail_closed.md` — **IN PROGRESS**: implementation and full suite are green; independent final review and completed report are pending.
+- [18 — Fail-closed scientific input and calculation handoffs](18_input_validation_fail_closed.md): **RESOLVED within requested scope**; source-commit hash pending insertion after push. Final suite: **1,905 passed, 0 failed, 63 ignored**.
 - `19_capability_metadata.md` — **PENDING**: implementation and report have not been completed.
 - `20_conformer_population_reporting.md` — **PENDING**: implementation and report have not been completed.
 - `21_spectrum_conventions.md` — **PENDING**: implementation and report have not been completed.
@@ -57,6 +57,6 @@ No status marked **PENDING** or **IN PROGRESS** may be read as resolved. The ind
 
 Final logs copied from `target/` are under [`evidence/`](evidence/). Current-run logs will be added only after their final result is known. Raw evidence is preserved byte-for-byte; it is not rewritten to satisfy whitespace checks.
 
-Builds/tests used at most four CPU cores, `CARGO_BUILD_JOBS=4`, CPUs 0-3, `CPUQuota=400%`, `MemoryMax=12000000000` bytes, and one test thread. External-engine checks used one core/thread. Intentional Behemoth jobs were not stopped or modified.
+Builds/tests used at most four CPU cores, `CARGO_BUILD_JOBS=4`, CPUs 0-3, `CPUQuota=400%`, `MemoryMax=8000000000` bytes, and one test thread. External-engine checks used one core/thread and the same memory cap. Intentional Behemoth jobs were not stopped or modified.
 
 The unrelated modified file `coninue_codex_2026_12_23.txt` is not part of these reports or any staged corrective-action change.

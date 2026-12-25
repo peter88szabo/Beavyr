@@ -1,0 +1,9 @@
+Running as unit: beavyr-next1-gradient-transaction2.scope; invocation ID: ad43b4491af24ac08ae42346b9a3bdae
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.29s
+     Running unittests src/main.rs (target/debug/deps/Beavyr-d939f29e04443b2b)
+
+running 1 test
+test qchem_interfaces::xtb_freq::adoption_state_tests::failed_gradient_projection_preserves_the_previous_pair_and_result ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1965 filtered out; finished in 0.00s
+

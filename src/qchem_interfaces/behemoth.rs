@@ -150,12 +150,15 @@ pub struct OptimizationSummary {
 /// ```
 pub fn parse_summary(stdout: &str) -> OptimizationSummary {
     let field = |name: &str| -> Option<String> {
-        stdout.lines().find_map(|line| {
-            let trimmed = line.trim();
-            let rest = trimmed.strip_prefix(name)?;
-            let value = rest.trim_start().strip_prefix(':')?;
-            Some(value.trim().to_string())
-        })
+        // Select the latest candidate before parsing it. Otherwise a malformed
+        // latest field can fall back to an earlier value, and a latest `false`
+        // can leave the summary displaying an earlier green `true`.
+        let line = stdout.lines().rev().find(|line| {
+            line.trim().strip_prefix(name).is_some()
+        })?;
+        let rest = line.trim().strip_prefix(name)?;
+        let value = rest.trim_start().strip_prefix(':')?;
+        Some(value.trim().to_string())
     };
     let number = |name: &str| -> Option<f64> {
         field(name).and_then(|v| v.split_whitespace().next()?.parse().ok())
@@ -165,6 +168,29 @@ pub fn parse_summary(stdout: &str) -> OptimizationSummary {
         cycles: field("cycles").and_then(|v| v.parse().ok()),
         final_energy_hartree: number("E(final)"),
         rms_gradient: number("RMS(g)"),
+    }
+}
+
+/// Explicit geometry-convergence status for the optimization handoff.
+///
+/// Unlike `parse_summary`'s display-oriented Boolean, this distinguishes an
+/// affirmative result, an explicit nonconverged result, and missing/malformed
+/// evidence. The latest summary wins; a malformed latest value is not hidden
+/// by an earlier successful one.
+pub fn parse_geometry_convergence(stdout: &str) -> Option<bool> {
+    // Find the latest candidate first. Parsing inside `find_map` would skip a
+    // malformed latest line and incorrectly resurrect an earlier success.
+    let line = stdout.lines().rev().find(|line| {
+        line.trim()
+            .strip_prefix("converged")
+            .is_some()
+    })?;
+    let rest = line.trim().strip_prefix("converged")?;
+    let value = rest.trim_start().strip_prefix(':')?.trim();
+    match value {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
     }
 }
 
@@ -818,6 +844,43 @@ mod tests {
         assert!(!summary.converged);
         assert!(summary.cycles.is_none());
         assert!(summary.final_energy_hartree.is_none());
+    }
+
+    #[test]
+    fn geometry_convergence_is_explicit_and_tri_state() {
+        assert_eq!(parse_geometry_convergence("converged : true\n"), Some(true));
+        assert_eq!(parse_geometry_convergence("converged : false\n"), Some(false));
+        assert_eq!(parse_geometry_convergence("SCF CONVERGED\n"), None);
+        assert_eq!(parse_geometry_convergence("converged : perhaps\n"), None);
+        assert_eq!(
+            parse_geometry_convergence("converged : true\nconverged : false\n"),
+            Some(false),
+            "the latest optimization summary is authoritative"
+        );
+        assert_eq!(
+            parse_geometry_convergence("converged : true\nconverged : malformed\n"),
+            None
+        );
+        for malformed in ["converged", "converged true", "converged : true extra"] {
+            assert_eq!(
+                parse_geometry_convergence(&format!("converged : true\n{malformed}\n")),
+                None,
+                "a malformed latest status hid behind an earlier success: {malformed}"
+            );
+        }
+    }
+
+    #[test]
+    fn summary_fields_use_the_latest_candidate_without_hiding_malformed_status() {
+        let summary = parse_summary(
+            "converged : true\ncycles : 1\nconverged : false\ncycles : 2\n",
+        );
+        assert!(!summary.converged);
+        assert_eq!(summary.cycles, Some(2));
+        for malformed in ["converged", "converged true", "converged : perhaps"] {
+            let summary = parse_summary(&format!("converged : true\n{malformed}\n"));
+            assert!(!summary.converged, "stale green status for {malformed}");
+        }
     }
 
     // ---- trajectory energies ----

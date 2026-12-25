@@ -55,10 +55,9 @@ pub fn final_xtb_family(
     cancel: &AtomicBool,
     child: &Mutex<Option<Child>>,
 ) -> Result<PathBuf, String> {
-    let (_, atoms, positions) = crate::molecule::parse_xyz_angstrom(geometry);
+    let (atoms, positions) = crate::calculation_geometry::real_xyz_input(geometry)?;
     let bohr: Vec<f64> = positions
-        .into_iter()
-        .flatten()
+        .iter()
         .map(|x| x / crate::forcefield::dreiding::objective::BOHR_TO_ANGSTROM)
         .collect();
     let dir = workdir.join("final_orbitals");
@@ -95,6 +94,6 @@ pub fn final_xtb_family(
         ));
     }
     let log = fs::read_to_string(dir.join("program.stdout")).map_err(|e| e.to_string())?;
-    crate::qchem_interfaces::gradient::read(program, &dir, atoms.len(), &log)?;
+    crate::qchem_interfaces::gradient::read_with_geometry(program, &dir, &atoms, &bohr, &log)?;
     produced(program, &dir)
 }

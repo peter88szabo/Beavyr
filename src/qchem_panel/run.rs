@@ -69,6 +69,10 @@ mod orca_launch_tests;
 #[path = "pyscf_completion_tests.rs"]
 mod pyscf_completion_tests;
 
+#[cfg(all(test, unix))]
+#[path = "psi4_completion_tests.rs"]
+mod psi4_completion_tests;
+
 #[cfg(test)]
 #[path = "calculation_files_tests.rs"]
 mod calculation_files_tests;
@@ -178,6 +182,17 @@ impl QcRunTask {
         if self.is_running() {
             return;
         }
+        // Reject malformed geometry before allocating a run directory or
+        // spawning a worker. Dummy filtering remains in the execution path,
+        // where its index remapping is handled deliberately.
+        if let Err(error) = crate::calculation_geometry::real_coordinates(
+            &atoms,
+            &positions_angstrom,
+        ) {
+            self.last_message = Some(error);
+            self.last_is_error = true;
+            return;
+        }
         // Record and execute the same backend-specific method configuration.
         crate::qchem_interfaces::method::synchronize_method(program, &mut config, method);
         let run_dir = match create_xtb_run_dir(&xtb_scratch_dir()) {
@@ -214,34 +229,42 @@ impl QcRunTask {
                 write_orbitals: wavefunction,
                 custom_input: hand_written.as_deref(),
             };
-            let mut result = super::calculation_record::begin(&task_dir, &request).and_then(|()| {
-                run_cancellable(
-                    program,
-                    method,
-                    job,
-                    &binary,
-                    &task_dir,
-                    &atoms,
-                    &positions_angstrom,
-                    charge,
-                    multiplicity,
-                    &config,
-                    excited,
-                    wavefunction,
-                    hand_written.as_deref(),
-                    &task_cancel,
-                    &task_child,
-                )
-            });
-            if task_cancel.load(Ordering::SeqCst) {
+            let (mut result, record_started) = match super::calculation_record::begin(&task_dir, &request) {
+                Ok(()) => (
+                    run_cancellable(
+                        program,
+                        method,
+                        job,
+                        &binary,
+                        &task_dir,
+                        &atoms,
+                        &positions_angstrom,
+                        charge,
+                        multiplicity,
+                        &config,
+                        excited,
+                        wavefunction,
+                        hand_written.as_deref(),
+                        &task_cancel,
+                        &task_child,
+                    ),
+                    true,
+                ),
+                Err(error) => (Err(error), false),
+            };
+            if record_started && task_cancel.load(Ordering::SeqCst) {
                 result = Err("Cancelled.".into());
             }
-            if let Err(error) = super::calculation_record::finish(&task_dir, &mut result, started.elapsed()) {
-                let original_error = result.as_ref().err()
-                    .map(|e| format!("\nCalculation error: {e}")).unwrap_or_default();
-                let message = format!("The calculation record could not be completed: {error}.{original_error}\nNative files remain in {}", task_dir.display());
-                let _ = fs::write(task_dir.join(super::calculation_record::RECORD).join("status.txt"), &message);
-                return Err(message);
+            // A rejected request never reaches finish: doing so would create
+            // status/error files for a calculation that was never submitted.
+            if record_started {
+                if let Err(error) = super::calculation_record::finish(&task_dir, &mut result, started.elapsed()) {
+                    let original_error = result.as_ref().err()
+                        .map(|e| format!("\nCalculation error: {e}")).unwrap_or_default();
+                    let message = format!("The calculation record could not be completed: {error}.{original_error}\nNative files remain in {}", task_dir.display());
+                    let _ = fs::write(task_dir.join(super::calculation_record::RECORD).join("status.txt"), &message);
+                    return Err(message);
+                }
             }
             result
         });
@@ -277,6 +300,9 @@ pub(crate) fn run_cancellable(
     cancel: &AtomicBool,
     child_slot: &Mutex<Option<Child>>,
 ) -> Result<QcRunOutput, String> {
+    // Every direct and recursive submission crosses this guard before method
+    // dispatch, logging, directory creation, or backend launch.
+    crate::calculation_geometry::real_coordinates(atoms, positions_angstrom)?;
     // Direct callers and recursive backend evaluations must obey the same
     // selected method as the general panel, not stale backend selectors.
     let mut synchronized_config = config.clone();
@@ -486,6 +512,7 @@ fn run_cancellable_native(
             &orca_run::xyz_body(atoms, positions_angstrom),
         ),
     };
+    orca_run::clear_previous_outputs(workdir)?;
     fs::write(&files.input, &input).map_err(|e| format!("Failed to write the ORCA input: {e}"))?;
 
     let stdout = fs::File::create(&files.output)
@@ -540,21 +567,42 @@ fn run_cancellable_native(
     orca_run::check_output(&log, status.success())?;
 
     // The optimisation path, translated into the one trajectory format every
-    // consumer in Beavyr already reads.
-    let trajectory_text = job.produces_trajectory().then(|| {
-        fs::read_to_string(&files.trajectory)
+    // consumer in Beavyr already reads. A job that claims a trajectory must
+    // produce one; an old viewer must not turn a missing file into success.
+    let trajectory_text = if job.produces_trajectory() {
+        let text = fs::read_to_string(&files.trajectory)
             .or_else(|_| fs::read_to_string(&files.final_geometry))
-            .map(|text| orca_run::trajectory_to_beavyr(&text))
-            .unwrap_or_default()
-    });
+            .map_err(|_| "ORCA wrote no optimized geometry".to_string())?;
+        let converted = orca_run::trajectory_to_beavyr(&text);
+        if converted.trim().is_empty() {
+            return Err("ORCA returned an empty optimization trajectory.".into());
+        }
+        Some(converted)
+    } else {
+        None
+    };
 
-    let hessian_path = job
-        .produces_frequencies()
+    let converged = if job.produces_trajectory() {
+        Some(orca_run::parse_geometry_convergence(&log).ok_or_else(|| {
+            "ORCA returned without a valid geometry-optimization convergence status.".to_string()
+        })?)
+    } else {
+        None
+    };
+    let hessian_ready = !job.produces_trajectory() || converged == Some(true);
+    let hessian_path = (job.produces_frequencies() && hessian_ready)
         .then(|| files.hessian.clone())
         .filter(|path| path.is_file());
+    if job.produces_frequencies() && hessian_ready && hessian_path.is_none() {
+        return Err(format!(
+            "ORCA returned no Hessian (expected {}).",
+            files.hessian.display()
+        ));
+    }
 
-    // Anything worth keeping. A frequency job's matrix is offered too: it was
-    // computed either way, and wanting to save it is not a different job.
+    // Anything worth keeping. A Hessian is offered as an adoption-ready result
+    // only when any requested optimization explicitly converged; native output
+    // remains available for diagnosing an unconverged combined job.
     let mut saveable: Vec<(&'static str, PathBuf)> = Vec::new();
     if matches!(job, JobType::Gradient) && files.engrad.is_file() {
         saveable.push(("Gradient (.engrad)", files.engrad.clone()));
@@ -562,7 +610,8 @@ fn run_cancellable_native(
     if matches!(
         job,
         JobType::Hessian | JobType::Frequencies | JobType::OptimizeThenFrequencies
-    ) && files.hessian.is_file()
+    ) && hessian_ready
+        && files.hessian.is_file()
     {
         saveable.push(("Hessian (.hess)", files.hessian.clone()));
     }
@@ -596,11 +645,9 @@ fn run_cancellable_native(
         program,
         energetics: orca_run::parse_energetics(&log),
         scf: orca_run::parse_scf_iterations(&log),
-        converged: job
-            .produces_trajectory()
-            .then(|| orca_run::converged(&log)),
+        converged,
         molden_path,
-        trajectory_text: trajectory_text.filter(|text| !text.trim().is_empty()),
+        trajectory_text,
         // The directory has to survive while anything still has to be read or
         // copied out of it.
         kept_dir: (hessian_path.is_some() || !saveable.is_empty())
@@ -647,31 +694,38 @@ fn run_sparrow(
     // that is the only route Sparrow has.
     let mut trajectory_text = None;
     let mut geometry = positions_angstrom.to_vec();
+    let mut converged = None;
     if job.produces_trajectory() {
-        let (path, relaxed) = optimise_with_beavyr(
+        let (path, relaxed, did_converge) = optimise_with_beavyr(
             &files, workdir, atoms, &geometry, charge, multiplicity, config, cancel, child_slot,
         )?;
+        converged = Some(did_converge);
         fs::write(workdir.join(crate::qchem_interfaces::behemoth::TRAJECTORY_FILE), &path)
             .map_err(|e| format!("Failed to write the trajectory: {e}"))?;
         trajectory_text = Some(path);
         geometry = relaxed;
     }
 
-    // Then whatever property the job asked for, at the geometry we ended on.
+    // Never turn an unconverged combined job into a frequency calculation.
+    // A single-point follow-up preserves a useful final energy without
+    // claiming that the geometry is a minimum.
+    let hessian_allowed = job != JobType::OptimizeThenFrequencies || converged == Some(true);
     let property_job = if job == JobType::Optimize {
         JobType::SinglePoint
     } else if job == JobType::OptimizeThenFrequencies {
-        JobType::Hessian
+        if hessian_allowed { JobType::Hessian } else { JobType::SinglePoint }
     } else {
         job
     };
-    let log = run_sparrow_once(
+    let mut log = run_sparrow_once(
         property_job, &files, workdir, atoms, &geometry, charge, multiplicity, config,
         wavefunction, hand_written, cancel, child_slot,
     )?;
+    if job == JobType::OptimizeThenFrequencies && !hessian_allowed {
+        log.push_str("\nFrequencies were skipped because optimization did not converge.");
+    }
 
-    let hessian_path = job
-        .produces_frequencies()
+    let hessian_path = (job.produces_frequencies() && hessian_allowed)
         .then(|| files.hessian.clone())
         .filter(|path| path.is_file());
 
@@ -679,7 +733,10 @@ fn run_sparrow(
     if files.gradient.is_file() {
         saveable.push(("Gradient (Turbomole $grad)", files.gradient.clone()));
     }
-    if files.hessian.is_file() {
+    if (job.produces_frequencies() || job == JobType::Hessian)
+        && hessian_allowed
+        && files.hessian.is_file()
+    {
         saveable.push(("Hessian ($hessian)", files.hessian.clone()));
     }
     if workdir.join("sparrow.out").is_file() {
@@ -701,7 +758,7 @@ fn run_sparrow(
         },
         // A semi-empirical calculator here reports no iteration history.
         scf: Vec::new(),
-        converged: job.produces_trajectory().then_some(true),
+        converged,
         trajectory_text,
         kept_dir: (hessian_path.is_some() || !saveable.is_empty())
             .then(|| workdir.to_path_buf()),
@@ -763,7 +820,7 @@ fn run_sparrow_once(
 
 /// Beavyr's own optimiser, driving Sparrow one gradient at a time.
 ///
-/// Returns the trajectory in the shared format and the geometry it ended on.
+/// Returns the trajectory, final geometry, and actual optimizer convergence.
 #[allow(clippy::too_many_arguments)]
 fn optimise_with_beavyr(
     files: &crate::qchem_interfaces::sparrow_run::JobFiles,
@@ -775,7 +832,7 @@ fn optimise_with_beavyr(
     config: &MethodConfig,
     cancel: &AtomicBool,
     child_slot: &Mutex<Option<Child>>,
-) -> Result<(String, Vec<f64>), String> {
+) -> Result<(String, Vec<f64>, bool), String> {
     use crate::optimizer::minimum_cartesian::{
         minimize_cartesian, CartesianMinimumMethod, CartesianMinimumOptions,
     };
@@ -898,7 +955,7 @@ fn optimise_with_beavyr(
         }
     }
     let relaxed: Vec<f64> = result.x.iter().map(|c| c * BOHR_TO_ANGSTROM).collect();
-    Ok((text, relaxed))
+    Ok((text, relaxed, result.converged))
 }
 
 /// Runs a PySCF job, from a generated script.
@@ -1236,6 +1293,7 @@ fn run_xtb_family(
 
     // An optimisation: the optimiser's own run, its path translated into
     // Beavyr's trajectory format so the player and the energy plot read it.
+    let mut converged = None;
     if job.produces_trajectory() {
         let output = xtb_optimize::run_optimize_cancellable(
             program,
@@ -1249,6 +1307,20 @@ fn run_xtb_family(
             cancel,
             child_slot,
         )?;
+        let status = match program {
+            QcProgram::Xtb => xtb_optimize::parse_geometry_convergence(&output.log),
+            QcProgram::Behemoth => {
+                crate::qchem_interfaces::behemoth::parse_geometry_convergence(&output.log)
+            }
+            _ => None,
+        }
+        .ok_or_else(|| {
+            format!(
+                "{} optimization ended without an explicit, valid convergence status; no follow-up calculation was started.",
+                program.label()
+            )
+        })?;
+        converged = Some(status);
         final_energy = output.final_energy_hartree;
         log = output.log;
         trajectory_text = Some(beavyr_trajectory(
@@ -1259,16 +1331,20 @@ fn run_xtb_family(
                 .map(|point| point.energy_hartree)
                 .collect::<Vec<_>>(),
         ));
+        if job == JobType::OptimizeThenFrequencies && !status {
+            log.push_str("\nFrequencies were skipped because optimization did not converge.");
+        }
     }
 
     // The Hessian, at whichever geometry we ended up with, written as a bare
     // `$hessian` matrix like every other backend's.
-    let hessian_path = if job.produces_frequencies() || job == JobType::Hessian {
+    let hessian_allowed = job != JobType::OptimizeThenFrequencies || converged == Some(true);
+    let hessian_path = if (job.produces_frequencies() || job == JobType::Hessian) && hessian_allowed {
         let geometry = trajectory_text
             .as_deref()
             .and_then(last_frame_xyz)
             .unwrap_or_else(|| input_xyz.clone());
-        let (_n, symbols, _coords) = crate::molecule::parse_xyz_angstrom(&geometry);
+        let (symbols, _coords) = crate::calculation_geometry::real_xyz_input(&geometry)?;
         let raw = xtb_freq::run_hess_cancellable(
             program,
             binary,
@@ -1318,7 +1394,7 @@ fn run_xtb_family(
             ..Default::default()
         },
         scf: Vec::new(),
-        converged: job.produces_trajectory().then_some(true),
+        converged,
         trajectory_text,
         kept_dir: (hessian_path.is_some() || !saveable.is_empty())
             .then(|| workdir.to_path_buf()),
@@ -1435,19 +1511,21 @@ fn run_psi4(
             }),
         ),
     };
+    // A reused workdir must not donate a previous run's trajectory, Hessian,
+    // or termination output to this submission.
+    psi4_run::clear_previous_outputs(workdir)?;
     fs::write(&path, text).map_err(|e| format!("Failed to write the Psi4 job: {e}"))?;
 
     let stderr = fs::File::create(workdir.join("psi4.err"))
         .map_err(|e| format!("Failed to create the error file: {e}"))?;
     let mut command = psi4_run::run_command(route, binary, workdir, config.nproc);
     command.stderr(Stdio::from(stderr));
-    // The executable writes its own output file; the Python route prints, so
-    // that is captured into the same name.
-    if route == Route::Python {
-        let stdout = fs::File::create(workdir.join("psi4.stdout"))
-            .map_err(|e| format!("Failed to create the output file: {e}"))?;
-        command.stdout(Stdio::from(stdout));
-    }
+    // The executable writes Psi4's native output file but OptKing and Python
+    // print status to stdout. Capture both routes so no convergence evidence is
+    // lost merely because of the selected launcher.
+    let stdout = fs::File::create(workdir.join("psi4.stdout"))
+        .map_err(|e| format!("Failed to create the output file: {e}"))?;
+    command.stdout(Stdio::from(stdout));
 
     let child = command
         .spawn()
@@ -1488,32 +1566,58 @@ fn run_psi4(
         }
     };
 
-    let log = fs::read_to_string(&files.output)
-        .or_else(|_| fs::read_to_string(workdir.join("psi4.stdout")))
-        .unwrap_or_default();
-    if !status.success() {
+    let log = psi4_run::captured_output(
+        workdir,
+        &workdir.join("psi4.stdout"),
+        &workdir.join("psi4.err"),
+    );
+    if let Err(error) = psi4_run::check_output(route, &log, status.success()) {
         let stderr_text = fs::read_to_string(workdir.join("psi4.err")).unwrap_or_default();
-        return Err(format!(
-            "Psi4 stopped: {}",
-            psi4_run::failure_detail(&stderr_text, &log)
-        ));
+        let detail = psi4_run::failure_detail(&stderr_text, &log);
+        return Err(format!("Psi4 stopped: {error}; {detail}"));
     }
 
-    let trajectory_text = job.produces_trajectory().then(|| {
-        fs::read_to_string(&files.trajectory)
-            .or_else(|_| fs::read_to_string(&files.geometry))
-            .unwrap_or_default()
-    });
-    let hessian_path = job
-        .produces_frequencies()
+    let converged = if job.produces_trajectory() {
+        Some(psi4_run::parse_geometry_convergence(&log).ok_or_else(|| {
+            "Psi4 returned without a valid geometry-optimization convergence status. The structure cannot be reported as converged.".to_string()
+        })?)
+    } else {
+        None
+    };
+    if job.produces_trajectory() && job.produces_frequencies() && converged != Some(true) {
+        return Err(
+            "Psi4 geometry optimization did not converge; its Hessian and frequencies will not be returned or loaded."
+                .into(),
+        );
+    }
+    let hessian_ready = !job.produces_trajectory() || converged == Some(true);
+
+    let trajectory_text = job
+        .produces_trajectory()
+        .then(|| {
+            fs::read_to_string(&files.trajectory)
+                .or_else(|_| fs::read_to_string(&files.geometry))
+                .unwrap_or_default()
+        })
+        .filter(|text| !text.trim().is_empty());
+    if job.produces_trajectory() && trajectory_text.is_none() {
+        return Err("Psi4 returned no optimization trajectory or final geometry.".into());
+    }
+    let hessian_path = (job.produces_frequencies() && hessian_ready)
         .then(|| files.hessian.clone())
         .filter(|path| path.is_file());
+    if job.produces_frequencies() && hessian_ready && hessian_path.is_none() {
+        return Err(format!(
+            "Psi4 returned no Hessian (expected {}).",
+            files.hessian.display()
+        ));
+    }
 
     let mut saveable: Vec<(&'static str, PathBuf)> = Vec::new();
     if files.gradient.is_file() {
         saveable.push(("Gradient (Turbomole $grad)", files.gradient.clone()));
     }
-    if files.hessian.is_file() {
+    if job.produces_frequencies() && hessian_ready && files.hessian.is_file() {
         saveable.push(("Hessian ($hessian)", files.hessian.clone()));
     }
     if files.geometry.is_file() {
@@ -1542,8 +1646,8 @@ fn run_psi4(
         // Psi4's iteration table has a layout of its own; the energy and the
         // files are what this panel shows for it rather than a half-read table.
         scf: Vec::new(),
-        converged: job.produces_trajectory().then_some(status.success()),
-        trajectory_text: trajectory_text.filter(|t| !t.trim().is_empty()),
+        converged,
+        trajectory_text,
         kept_dir: (hessian_path.is_some() || !saveable.is_empty())
             .then(|| workdir.to_path_buf()),
         hessian_path,
@@ -1826,6 +1930,75 @@ H -0.24 0.92 0.0
     }
 
     #[cfg(unix)]
+    fn fake_nonconverged_optimizer(directory: &Path, program: QcProgram) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        fs::create_dir_all(directory).unwrap();
+        let binary = directory.join("fake optimizer");
+        let (trajectory_file, trajectory, status) = match program {
+            QcProgram::Behemoth => (
+                "optimization_trajectory.xyz",
+                "1\ncycle 1 E = -1.0 Eh\nH 0 0 0\n",
+                "converged : false\nE(final) : -1.0 Eh",
+            ),
+            QcProgram::Xtb => (
+                "xtbopt.log",
+                "1\nenergy: -1.0\nH 0 0 0\n",
+                "*** FAILED TO CONVERGE GEOMETRY OPTIMIZATION IN 1 ITERATIONS ***",
+            ),
+            _ => panic!("this fake is only for xTB and Behemoth"),
+        };
+        let script = format!(
+            "#!/bin/sh\ncase \" $* \" in\n *\" --opt \"*)\ncat > {trajectory_file} <<'EOF'\n{trajectory}EOF\nprintf '%s\\n' '{status}'\n;;\n *\" --hessian \"*|*\" --hess \"*)\ntouch hessian_called\nexit 97\n;;\nesac\n"
+        );
+        fs::write(&binary, script).unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+        binary
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unconverged_direct_optimization_never_launches_a_hessian() {
+        for program in [QcProgram::Xtb, QcProgram::Behemoth] {
+            let root = std::env::temp_dir().join(format!(
+                "beavyr-nonconverged-{program:?}-{}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&root);
+            let binary = fake_nonconverged_optimizer(&root, program);
+            let method = if program == QcProgram::Xtb {
+                QcMethod::Gfn2
+            } else {
+                QcMethod::Tasi
+            };
+            let output = run_cancellable(
+                program,
+                Some(method),
+                JobType::OptimizeThenFrequencies,
+                &binary,
+                &root,
+                &["H".to_string()],
+                &[0.0, 0.0, 0.0],
+                0,
+                1,
+                &MethodConfig::default(),
+                ExcitedStateOptions::default(),
+                false,
+                None,
+                &AtomicBool::new(false),
+                &Mutex::new(None),
+            )
+            .unwrap_or_else(|error| panic!("{program:?}: {error}"));
+            assert_eq!(output.converged, Some(false), "{program:?}");
+            assert!(output.hessian_path.is_none(), "{program:?}");
+            assert!(!output.saveable.iter().any(|(name, _)| name.contains("Hessian")));
+            assert!(output.log.contains("Frequencies were skipped"));
+            assert!(!root.join("opt/hessian_called").exists(), "{program:?}");
+            assert!(!root.join("hess/hessian_called").exists(), "{program:?}");
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    #[cfg(unix)]
     fn captured_method_args(
         program: QcProgram,
         method: QcMethod,
@@ -1948,6 +2121,40 @@ H -0.24 0.92 0.0
     }
 }
 
+/// Analyze a calculation Hessian without touching the live vibration state.
+/// The caller commits the returned panel/task only together with the viewer
+/// geometry; an error leaves the previous result and displayed structure alone.
+fn stage_calculation_hessian(
+    path: &Path,
+    atoms: &[String],
+    coords_angstrom: &[f64],
+    multiplicity: i32,
+    panel: &crate::qchem_interfaces::xtb_freq::XtbFreqPanelState,
+) -> Result<
+    (
+        crate::qchem_interfaces::xtb_freq::XtbFreqPanelState,
+        crate::qchem_interfaces::xtb_freq::XtbFrequencyTask,
+    ),
+    String,
+> {
+    let mut staged_panel = panel.clone();
+    let mut staged_task = crate::qchem_interfaces::xtb_freq::XtbFrequencyTask::default();
+    if crate::qchem_interfaces::xtb_freq::load_calculation_hessian(
+        path,
+        atoms,
+        coords_angstrom,
+        multiplicity,
+        &mut staged_panel,
+        &mut staged_task,
+    ) {
+        Ok((staged_panel, staged_task))
+    } else {
+        Err(staged_task.last_message.clone().unwrap_or_else(|| {
+            "The calculation Hessian could not be analyzed.".to_string()
+        }))
+    }
+}
+
 /// Moves a finished run's results into the panels that show them.
 ///
 /// The routing is the job's own, from `JobType::result_targets`, so the panel
@@ -2006,6 +2213,80 @@ pub fn poll_qc_run(
                 task.last = Some(output);
                 return;
             }
+            'completed: {
+            let hessian_path = output
+                .hessian_path
+                .as_deref()
+                .filter(|_| output.converged != Some(false));
+            let parsed_frames = match (&output.trajectory_text, job.produces_trajectory()) {
+                (Some(text), _) => match crate::trajectory::parse_multi_xyz(text) {
+                    Ok(frames) if !frames.is_empty() => Ok(Some(frames)),
+                    Ok(_) => Err("The calculation returned an empty optimization trajectory.".to_string()),
+                    Err(error) => Err(error),
+                },
+                (None, true) => Err(
+                    "The calculation returned no optimization trajectory or final geometry.".to_string(),
+                ),
+                (None, false) => Ok(None),
+            };
+            let parsed_frames = match parsed_frames {
+                Ok(frames) => frames,
+                Err(error) => {
+                    task.last_is_error = true;
+                    task.last_message = Some(format!(
+                        "The calculation trajectory could not be read; the previous structure and vibration result were preserved: {error}"
+                    ));
+                    break 'completed;
+                }
+            };
+
+            // Stage the Hessian against the prospective final trajectory frame,
+            // not against a molecule that has already been replaced. Nothing
+            // live is mutated until this and the trajectory parse both succeed.
+            let mut staged_hessian = None;
+            let mut staged_hessian_geometry = None;
+            if let Some(path) = hessian_path {
+                let geometry = parsed_frames
+                    .as_ref()
+                    .and_then(|frames| frames.last())
+                    .map_or_else(
+                        || crate::molecule::without_dummies(&mol.atoms, &mol.pos),
+                        |frame| crate::molecule::without_dummies(&frame.atoms, &frame.pos),
+                    );
+                match geometry {
+                    Ok((atoms, positions)) => {
+                        let coords: Vec<f64> = positions
+                            .iter()
+                            .flat_map(|position| position.to_array().map(f64::from))
+                            .collect();
+                        match stage_calculation_hessian(
+                            path,
+                            &atoms,
+                            &coords,
+                            task.multiplicity_used,
+                            &freq_panel,
+                        ) {
+                            Ok(staged) => {
+                                staged_hessian = Some(staged);
+                                staged_hessian_geometry = Some((atoms, positions));
+                            }
+                            Err(error) => {
+                                task.last_is_error = true;
+                                task.last_message = Some(format!(
+                                    "The calculation Hessian failed analysis; the previous structure and vibration result were preserved: {error}"
+                                ));
+                                break 'completed;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        task.last_is_error = true;
+                        task.last_message = Some(error);
+                        break 'completed;
+                    }
+                }
+            }
+
             let elapsed = task
                 .last_duration
                 .map(|d| {
@@ -2043,26 +2324,21 @@ pub fn poll_qc_run(
             let wavefunction=output.molden_path.as_deref().map(|p|wavefunction_output::read(p,output.program));
             let wavefunction_data=wavefunction.as_ref().and_then(|r|r.as_ref().ok()).map(|(d,_)|d);
 
-            // The trajectory, into the player, which the energy plot reads too.
-            // Forced to play once rather than loop: watching an optimisation
-            // ping-pong back and forth makes no physical sense, which is the
-            // same choice the optimizer panel already makes.
-            if let Some(text) = &output.trajectory_text {
-                if let Ok(frames) = crate::trajectory::parse_multi_xyz(text) {
-                    if !frames.is_empty() {
-                        // A Hessian describes the final geometry, so keep that
-                        // frame visible while the user inspects its modes.
-                        let matching = if output.hessian_path.is_some() {
-                            Some(frames.len() - 1)
-                        } else {
-                            wavefunction_data.and_then(|data| frames.iter().rposition(|f| {
-                                wavefunction_output::matches(data, &f.atoms, &f.pos)
-                            }))
-                        };
-                        freq_panel.selected_mode = None;
-                        traj.clear_for_structure();
-                        traj.frames = frames;
-                        traj.current_frame = matching.unwrap_or(0);
+            // Stop an obsolete mode before either restoring its suspended path
+            // or applying the new optimization frames below.
+            if let Some((_, staged_task)) = &mut staged_hessian {
+                if let Some(result) = staged_task.result.clone() {
+                    let had_mode = freq_task.has_active_mode(&freq_panel);
+                    crate::qchem_interfaces::xtb_freq::stop_task_mode_for_replacement(
+                        &mut freq_panel,
+                        &mut freq_task,
+                        &result,
+                        &mut traj,
+                    );
+                    if had_mode {
+                        // Stop buttons update TrajectoryState only. Apply the
+                        // restored/equilibrium frame to the visible Molecule now;
+                        // clearing selected_mode must not strand displaced coordinates.
                         let mut camera = cam.iter_mut().next();
                         crate::trajectory::apply_current_frame(
                             &mut traj,
@@ -2072,43 +2348,68 @@ pub fn poll_qc_run(
                             true,
                             camera.as_deref_mut(),
                         );
-                        ev_changed.write(crate::events::MoleculeChanged::parse_xyz(false));
-                        traj.mode = crate::trajectory::PlaybackMode::Once;
-                        traj.direction = 1;
-                        traj.playing = matching.is_none();
-                        layout.open[crate::ui_layout::Tab::Trajectory.index()] = true;
+                        staged_task.pending_geometry = None;
                     }
                 }
             }
 
-            // The Hessian, into the Vibrations panel, which runs it through
-            // Beavyr's own projection and eigensolver -- so the modes animate
-            // and the thermochemistry follows that panel's own controls.
-            if let Some(path) = output.hessian_path.as_deref().filter(|_| output.converged != Some(false)) {
-                // The optimizer has already displayed its last frame. Only a
-                // different Hessian geometry should replace it as a new structure.
-                let (atoms, positions) = crate::molecule::without_dummies(&mol.atoms, &mol.pos);
-                let coords: Vec<_> = positions.iter()
-                    .flat_map(|p| p.to_array().map(f64::from))
-                    .collect();
-                if crate::qchem_interfaces::xtb_freq::load_calculation_hessian(
-                    path,
-                    &atoms,
-                    &coords,
-                    task.multiplicity_used,
-                    &mut freq_panel,
-                    &mut freq_task,
-                ) {
-                    if freq_task.result.as_ref().is_some_and(|result| {
-                        result.matches_geometry(&mol.atoms, &mol.pos)
-                    }) {
-                        freq_task.pending_geometry = None;
-                    }
-                    layout.open[crate::ui_layout::Tab::Vibrations.index()] = true;
-                } else {
-                    task.last_is_error = true;
-                    task.last_message = freq_task.last_message.clone();
+            // The trajectory, into the player, which the energy plot reads too.
+            // Forced to play once rather than loop: watching an optimisation
+            // ping-pong back and forth makes no physical sense, which is the
+            // same choice the optimizer panel already makes.
+            if let Some(frames) = parsed_frames {
+                if staged_hessian.is_none() {
+                    crate::qchem_interfaces::xtb_freq::invalidate_frequency_for_new_geometry(
+                        &mut freq_panel,
+                        &mut freq_task,
+                        &mut traj,
+                    );
                 }
+                // A Hessian describes the final geometry, so keep that frame
+                // visible while the user inspects its modes.
+                let matching = if hessian_path.is_some() {
+                    Some(frames.len() - 1)
+                } else {
+                    wavefunction_data.and_then(|data| {
+                        frames.iter().rposition(|frame| {
+                            wavefunction_output::matches(data, &frame.atoms, &frame.pos)
+                        })
+                    })
+                };
+                freq_panel.selected_mode = None;
+                traj.clear_for_structure();
+                traj.frames = frames;
+                traj.current_frame = matching.unwrap_or(0);
+                let mut camera = cam.iter_mut().next();
+                crate::trajectory::apply_current_frame(
+                    &mut traj,
+                    &mut mol,
+                    &mut settings,
+                    &mut ev_changed,
+                    true,
+                    camera.as_deref_mut(),
+                );
+                ev_changed.write(crate::events::MoleculeChanged::parse_xyz(false));
+                traj.mode = crate::trajectory::PlaybackMode::Once;
+                traj.direction = 1;
+                traj.playing = matching.is_none();
+                layout.open[crate::ui_layout::Tab::Trajectory.index()] = true;
+            }
+
+            // Commit the already analyzed Hessian together with the viewer
+            // changes above. A different Hessian geometry remains pending so
+            // the normal importer replaces the structure as one operation.
+            if let (Some((staged_panel, mut staged_task)), Some((atoms, positions))) =
+                (staged_hessian, staged_hessian_geometry)
+            {
+                if staged_task.result.as_ref().is_some_and(|result| {
+                    result.matches_geometry(&atoms, &positions)
+                }) {
+                    staged_task.pending_geometry = None;
+                }
+                *freq_panel = staged_panel;
+                *freq_task = staged_task;
+                layout.open[crate::ui_layout::Tab::Vibrations.index()] = true;
             }
 
             let mut loaded_matching_orbitals = false;
@@ -2160,6 +2461,7 @@ pub fn poll_qc_run(
             }
 
             // Retain native inputs and outputs for live inspection and complete export.
+            } // 'completed
 
             panel.summary_open = true;
             task.last = Some(output);

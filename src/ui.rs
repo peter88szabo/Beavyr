@@ -296,21 +296,36 @@ pub fn ui_panel(
                                         if let Some(center) = compute_centroid(&mol.pos) {
                                             cam.target = center;
                                         }
-                                        None
+                                        Ok(None)
                                     }
-                                    Action::Orient(plane) => Some(crate::orientation::orient(
+                                    Action::Orient(plane) => crate::orientation::orient(
                                         &mol.atoms, &mol.pos, plane,
-                                    )),
-                                    Action::Mirror(plane) => Some(crate::orientation::mirror(
+                                    )
+                                    .map(Some),
+                                    Action::Mirror(plane) => crate::orientation::mirror(
                                         &mol.atoms, &mol.pos, plane,
-                                    )),
-                                    Action::Flip(axis) => Some(crate::orientation::flip(
+                                    )
+                                    .map(Some),
+                                    Action::Flip(axis) => crate::orientation::flip(
                                         &mol.atoms, &mol.pos, axis,
-                                    )),
+                                    )
+                                    .map(Some),
                                 };
-                                if let Some(positions) = positions {
-                                    mol.set_pos(positions);
-                                    ev_changed.write(MoleculeChanged::set_pos());
+                                match positions {
+                                    Ok(Some(positions)) => {
+                                        mol.set_pos(positions);
+                                        ev_changed.write(MoleculeChanged::set_pos());
+                                    }
+                                    Ok(None) => {}
+                                    Err(error) => {
+                                        // Keep the failure visible after the click/frame that
+                                        // triggered it; the shared modal is rendered below.
+                                        crate::runtime_warning::push(ctx, "Orientation failed", &error);
+                                        ui.colored_label(
+                                            egui::Color32::from_rgb(220, 110, 60),
+                                            error,
+                                        );
+                                    }
                                 }
                                 // The menu stays open for further actions; it
                                 // has its own Close button.

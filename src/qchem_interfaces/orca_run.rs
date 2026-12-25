@@ -36,6 +36,7 @@ const ERROR_TERMINATION: &str = "ORCA finished by error termination";
 const NORMAL_TERMINATION: &str = "ORCA TERMINATED NORMALLY";
 
 /// What ORCA prints once a geometry optimisation has converged.
+#[cfg(test)]
 const CONVERGED: &str = "THE OPTIMIZATION HAS CONVERGED";
 
 /// Paths to everything a finished run may have written.
@@ -61,6 +62,33 @@ pub fn job_files(run_dir: &Path) -> JobFiles {
         hessian: run_dir.join(format!("{JOB_BASENAME}.hess")),
         engrad: run_dir.join(format!("{JOB_BASENAME}.engrad")),
     }
+}
+
+/// Remove artifacts that a reused workdir must never donate to a new run.
+pub fn clear_previous_outputs(run_dir: &Path) -> Result<(), String> {
+    let files = job_files(run_dir);
+    let artifacts = [
+        files.output,
+        files.trajectory,
+        files.final_geometry,
+        files.hessian,
+        files.engrad,
+        run_dir.join(format!("{JOB_BASENAME}.gbw")),
+        run_dir.join(MOLDEN_FILE),
+    ];
+    for path in artifacts {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "Could not clear previous ORCA artifact {}: {error}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Builds ORCA's input file.
@@ -642,16 +670,26 @@ pub fn check_output(output_text: &str, exit_ok: bool) -> Result<(), String> {
             .to_string();
         return Err(format!("ORCA stopped with an error: {detail}"));
     }
+    if !exit_ok {
+        return Err(
+            "ORCA failed with a nonzero exit status. See orca_job.out in the run directory."
+                .into(),
+        );
+    }
     if !output_text.contains(NORMAL_TERMINATION) {
-        return Err(if exit_ok {
+        return Err(
             "ORCA stopped before finishing and printed no error. See orca_job.out in the run \
              directory."
-                .to_string()
-        } else {
-            "ORCA failed. See orca_job.out in the run directory.".to_string()
-        });
+                .to_string(),
+        );
     }
     Ok(())
+}
+
+/// Explicit geometry-optimization status from ORCA's own output parser.
+/// Missing evidence stays `None`; the latest cycle/result marker wins.
+pub fn parse_geometry_convergence(output_text: &str) -> Option<bool> {
+    super::orca_output::parse(output_text).ok()?.converged
 }
 
 /// Whether a geometry optimisation reached ORCA's convergence criteria.
@@ -660,7 +698,7 @@ pub fn check_output(output_text: &str, exit_ok: bool) -> Result<(), String> {
 /// optimiser got to -- so this is reported alongside the result rather than
 /// turned into a failure.
 pub fn converged(output_text: &str) -> bool {
-    output_text.contains(CONVERGED)
+    parse_geometry_convergence(output_text) == Some(true)
 }
 
 /// Rewrites ORCA's optimisation trajectory into the form Beavyr reads.
@@ -840,9 +878,20 @@ mod tests {
     fn a_normal_termination_is_a_success() {
         let output = "FINAL SINGLE POINT ENERGY -74.9\n\n****ORCA TERMINATED NORMALLY****\n";
         assert!(check_output(output, true).is_ok());
+        assert!(
+            check_output(output, false).is_err(),
+            "a termination banner must not hide a nonzero process exit"
+        );
         assert!(!converged(output), "no optimisation was asked for");
+        assert_eq!(parse_geometry_convergence(output), None);
         let optimised = format!("{CONVERGED}\n{output}");
         assert!(converged(&optimised));
+        assert_eq!(parse_geometry_convergence(&optimised), Some(true));
+        let latest_false = format!("{optimised}\nOPTIMIZATION DID NOT CONVERGE\n");
+        assert_eq!(parse_geometry_convergence(&latest_false), Some(false));
+        assert!(!converged(&latest_false));
+        let latest_true = format!("{latest_false}\n{CONVERGED}\n");
+        assert_eq!(parse_geometry_convergence(&latest_true), Some(true));
     }
 
     /// Real ORCA trajectory text, verbatim from an `Opt Freq` run on water, is

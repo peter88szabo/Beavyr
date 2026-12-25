@@ -77,8 +77,11 @@ impl<'a> EnergyGradient<'a> {
     }
 
     fn evaluate(&mut self, x: &[f64]) -> Result<(f64, Vec<f64>)> {
+        crate::calculation_geometry::ensure_real_atoms(&self.atoms)
+            .map_err(anyhow::Error::msg)?;
         self.control.check()?;
-        if x.len() != self.atoms.len() * 3 || x.iter().any(|v| !v.is_finite()) {
+        let expected = self.atoms.len().checked_mul(3).context("Too many atoms")?;
+        if x.len() != expected || x.iter().any(|v| !v.is_finite()) {
             bail!("The optimizer requested an invalid geometry.");
         }
         if let Some((previous, energy, gradient)) = &self.cached {
@@ -198,10 +201,17 @@ impl<'a> EnergyGradient<'a> {
             );
         }
         let stdout = fs::read_to_string(&stdout_path)?;
-        gradient::read(
+        if self.config.program == QcProgram::Orca {
+            // ORCA can report error termination while exiting zero. A valid-
+            // looking .engrad beside that output is not a successful evaluation.
+            crate::qchem_interfaces::orca_run::check_output(&stdout, status.success())
+                .map_err(anyhow::Error::msg)?;
+        }
+        gradient::read_with_geometry(
             self.config.program,
             &self.workdir,
-            self.atoms.len(),
+            &self.atoms,
+            x,
             &stdout,
         )
         .map_err(anyhow::Error::msg)
@@ -243,4 +253,71 @@ pub fn xyz(atoms: &[String], q_bohr: &[f64], comment: &str) -> String {
 
 pub fn save_text(path: &Path, text: &str) -> Result<()> {
     fs::write(path, text).with_context(|| format!("Could not save {}", path.display()))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn orca_error_termination_rejects_a_valid_looking_engrad_on_zero_exit() {
+        let root = std::env::temp_dir().join(format!(
+            "beavyr-ts-orca-error-termination-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let binary = root.join("fake-orca");
+        fs::write(
+            &binary,
+            r#"#!/bin/sh
+cat > orca_job.engrad <<'EOF'
+#
+# Number of atoms
+#
+1
+#
+# The current total energy in Eh
+#
+-1.0
+#
+# The current gradient in Eh/bohr
+#
+0.0
+0.0
+0.0
+#
+# The atomic numbers and current coordinates in Bohr
+#
+1 0.0 0.0 0.0
+EOF
+printf 'SCF NOT CONVERGED AFTER 125 CYCLES\nORCA finished by error termination in SCF\n'
+exit 0
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+        let control = RunControl::default();
+        let config = BackendConfig {
+            program: QcProgram::Orca,
+            binary,
+            method: method::MethodConfig::default(),
+            charge: 0,
+            multiplicity: 1,
+        };
+        let objective = EnergyGradient::new(
+            config,
+            vec!["H".to_string()],
+            root.join("run"),
+            &control,
+        );
+        let error = objective
+            .single_job(&[0.0; 3])
+            .expect_err("error termination must invalidate the adjacent engrad")
+            .to_string();
+        assert!(error.contains("ORCA stopped with an error"), "{error}");
+        assert!(error.contains("NOT CONVERGED"), "{error}");
+        let _ = fs::remove_dir_all(&root);
+    }
 }

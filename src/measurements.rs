@@ -22,13 +22,106 @@ pub struct MeasurePair {
     pub label_on: bool,
 }
 
+pub(crate) fn valid_distance(value: f32) -> bool {
+    value.is_finite() && value >= 0.0
+}
+
+pub(crate) fn valid_angle(value: f32) -> bool {
+    value.is_finite() && (0.0..=180.0).contains(&value)
+}
+
+pub(crate) fn valid_dihedral(value: f32) -> bool {
+    value.is_finite() && (-180.0..=180.0).contains(&value)
+}
+
+fn serialize_optional_f32<S>(value: &Option<f32>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    match value {
+        Some(value) => serializer.serialize_f32(*value),
+        None => serializer.serialize_none(),
+    }
+}
+
+fn deserialize_optional_f32<'de, D>(deserializer: D) -> Result<Option<f32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct OptionalF32Visitor;
+
+    impl<'de> serde::de::Visitor<'de> for OptionalF32Visitor {
+        type Value = Option<f32>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("a numeric measurement or None")
+        }
+
+        fn visit_f32<E>(self, value: f32) -> Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            Ok(Some(value))
+        }
+
+        fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            Ok(Some(value as f32))
+        }
+
+        fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            Ok(Some(value as f32))
+        }
+
+        fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            Ok(Some(value as f32))
+        }
+
+        fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+        where
+            D: serde::Deserializer<'de>,
+        {
+            <f32 as serde::Deserialize>::deserialize(deserializer).map(Some)
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            Ok(None)
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            Ok(None)
+        }
+    }
+
+    deserializer.deserialize_any(OptionalF32Visitor)
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AngleMeasure {
     pub id: u32,
     pub a: usize,
     pub b: usize,
     pub c: usize,
-    pub degrees: f32,
+    #[serde(
+        default,
+        serialize_with = "serialize_optional_f32",
+        deserialize_with = "deserialize_optional_f32"
+    )]
+    pub degrees: Option<f32>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -38,7 +131,12 @@ pub struct DihedralMeasure {
     pub b: usize,
     pub c: usize,
     pub d: usize,
-    pub degrees: f32,
+    #[serde(
+        default,
+        serialize_with = "serialize_optional_f32",
+        deserialize_with = "deserialize_optional_f32"
+    )]
+    pub degrees: Option<f32>,
 }
 
 #[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -119,12 +217,15 @@ impl Default for Measurements {
 impl Measurements {
     pub fn validate_for_project(&self, atoms: usize) -> Result<(), String> {
         if self.pairs.iter().any(|p| p.a >= atoms || p.b >= atoms)
+            || self.pairs.iter().any(|p| !valid_distance(p.distance))
             || self.angles.iter().any(|p| [p.a,p.b,p.c].iter().any(|i| *i >= atoms))
             || self.dihedrals.iter().any(|p| [p.a,p.b,p.c,p.d].iter().any(|i| *i >= atoms))
+            || self.angles.iter().any(|a| a.degrees.is_some_and(|v| !valid_angle(v)))
+            || self.dihedrals.iter().any(|d| d.degrees.is_some_and(|v| !valid_dihedral(v)))
             || [self.line_width,self.dash_gap_scale,self.dash_line_scale].iter().any(|v| !v.is_finite() || *v < 0.)
             || self.next_id == u32::MAX
         {
-            return Err("Invalid saved measurement indices or style.".into());
+            return Err("Invalid saved measurement indices, values, or style.".into());
         }
         let mut ids=std::collections::BTreeSet::new();
         for id in self.pairs.iter().map(|p|p.id).chain(self.angles.iter().map(|p|p.id)).chain(self.dihedrals.iter().map(|p|p.id)) { if id>=self.next_id || !ids.insert(id){return Err("Invalid saved measurement IDs".into());} }
@@ -157,7 +258,7 @@ impl Measurements {
     }
 
     // ---- Angle API ----
-    pub fn add_angle(&mut self, a: usize, b: usize, c: usize, deg: f32) {
+    pub fn add_angle(&mut self, a: usize, b: usize, c: usize, deg: Option<f32>) {
         if self.angles.iter().any(|x| x.a == a && x.b == b && x.c == c) {
             return;
         }
@@ -177,7 +278,7 @@ impl Measurements {
     }
 
     // ---- Dihedral API ----
-    pub fn add_dihedral(&mut self, a: usize, b: usize, c: usize, d: usize, deg: f32) {
+    pub fn add_dihedral(&mut self, a: usize, b: usize, c: usize, d: usize, deg: Option<f32>) {
         if self
             .dihedrals
             .iter()
@@ -388,11 +489,13 @@ pub fn draw_measurement_lines(
 
     // ---------- Pending highlights ----------
     let mut draw_highlight = |idx: usize, color: Color| {
-        if idx < n && !builder.selection.hidden.contains(&idx) {
+        if idx < n && mol.pos[idx].is_finite() && !builder.selection.hidden.contains(&idx) {
             let center = mol.pos[idx];
             let base_r = covalent_radius_angstrom(&mol.atoms[idx]) * settings.atom_scale;
             let r = (base_r * 1.25).max(0.15);
-            highlights.sphere(center, r, color);
+            if r.is_finite() {
+                highlights.sphere(center, r, color);
+            }
         }
     };
 
@@ -458,7 +561,7 @@ pub fn draw_measurement_lines(
 
         let d = p1 - p0;
         let len = d.length();
-        if len <= 1e-4 {
+        if !len.is_finite() || len <= 1e-4 {
             continue;
         }
         let dn = d / len;
@@ -472,7 +575,11 @@ pub fn draw_measurement_lines(
 
         let a = p0 + dn * (ri - inset_i);
         let b = p1 - dn * (rj - inset_j);
-        if (b - a).length() <= 1e-4 {
+        if !a.is_finite()
+            || !b.is_finite()
+            || !(b - a).length().is_finite()
+            || (b - a).length() <= 1e-4
+        {
             continue;
         }
 
@@ -482,19 +589,26 @@ pub fn draw_measurement_lines(
 
 // ---------- helpers (math only) ----------
 
-fn angle_degrees(p1: Vec3, p2: Vec3, p3: Vec3) -> f32 {
+fn angle_degrees(p1: Vec3, p2: Vec3, p3: Vec3) -> Option<f32> {
+    if ![p1, p2, p3].into_iter().all(|p| p.is_finite()) {
+        return None;
+    }
     let v1 = p1 - p2;
     let v2 = p3 - p2;
     let n1 = v1.length();
     let n2 = v2.length();
-    if n1 <= 1e-6 || n2 <= 1e-6 {
-        return 0.0;
+    if !n1.is_finite() || !n2.is_finite() || n1 <= 1e-6 || n2 <= 1e-6 {
+        return None;
     }
     let c = (v1.dot(v2) / (n1 * n2)).clamp(-1.0, 1.0);
-    c.acos().to_degrees()
+    let degrees = c.acos().to_degrees();
+    degrees.is_finite().then_some(degrees)
 }
 
-fn dihedral_degrees(p1: Vec3, p2: Vec3, p3: Vec3, p4: Vec3) -> f32 {
+fn dihedral_degrees(p1: Vec3, p2: Vec3, p3: Vec3, p4: Vec3) -> Option<f32> {
+    if ![p1, p2, p3, p4].into_iter().all(|p| p.is_finite()) {
+        return None;
+    }
     // Standard atan2 formulation for torsion angle
     let b1 = p2 - p1;
     let b2 = p3 - p2;
@@ -505,15 +619,30 @@ fn dihedral_degrees(p1: Vec3, p2: Vec3, p3: Vec3, p4: Vec3) -> f32 {
 
     let n1_len = n1.length();
     let n2_len = n2.length();
-    if n1_len <= 1e-6 || n2_len <= 1e-6 {
-        return 0.0;
+    let b2_len = b2.length();
+    if !n1_len.is_finite()
+        || !n2_len.is_finite()
+        || !b2_len.is_finite()
+        || n1_len <= 1e-6
+        || n2_len <= 1e-6
+        || b2_len <= 1e-6
+    {
+        return None;
     }
 
-    let m1 = n1.cross(b2.normalize());
+    let m1 = n1.cross(b2 / b2_len);
     let x = n1.dot(n2) / (n1_len * n2_len);
     let y = m1.dot(n2) / (n1_len * n2_len);
 
-    y.atan2(x).to_degrees()
+    dihedral_atan2_degrees(x, y)
+}
+
+fn dihedral_atan2_degrees(x: f32, y: f32) -> Option<f32> {
+    if !x.is_finite() || !y.is_finite() || (x == 0.0 && y == 0.0) {
+        return None;
+    }
+    let degrees = y.atan2(x).to_degrees();
+    degrees.is_finite().then_some(degrees)
 }
 
 #[cfg(test)]
@@ -532,8 +661,8 @@ mod tests {
     fn populate(app: &mut App) {
         let mut m = app.world_mut().resource_mut::<Measurements>();
         m.new_pair(0, 1, 1.5);
-        m.add_angle(0, 1, 2, 104.5);
-        m.add_dihedral(0, 1, 2, 3, 60.0);
+        m.add_angle(0, 1, 2, Some(104.5));
+        m.add_dihedral(0, 1, 2, 3, Some(60.0));
         m.is_active = true;
         m.pending = Some(7);
         m.pending_angle.push(3);
@@ -611,5 +740,100 @@ mod tests {
         app.update();
 
         assert_eq!(counts(&app), (1, 1, 1));
+    }
+
+    #[test]
+    fn degenerate_measurements_are_undefined_not_zero() {
+        let zero = Vec3::ZERO;
+        assert_eq!(angle_degrees(zero, zero, Vec3::X), None);
+        assert_eq!(
+            dihedral_degrees(Vec3::X, Vec3::X * 2.0, Vec3::X * 3.0, Vec3::X * 4.0),
+            None
+        );
+        assert_eq!(angle_degrees(Vec3::new(f32::NAN, 0.0, 0.0), zero, Vec3::X), None);
+
+        let right_angle = angle_degrees(Vec3::X, zero, Vec3::Y).unwrap();
+        assert!((right_angle - 90.0).abs() < 1.0e-5);
+        let zero_angle = angle_degrees(Vec3::X, zero, Vec3::X * 2.0).unwrap();
+        assert_eq!(zero_angle, 0.0, "a real zero angle is not undefined");
+
+        assert_eq!(dihedral_atan2_degrees(0.0, 0.0), None);
+        assert_eq!(dihedral_atan2_degrees(1.0, 0.0), Some(0.0));
+        let half_turn = dihedral_atan2_degrees(-1.0, 0.0).unwrap();
+        assert!((half_turn.abs() - 180.0).abs() < 1.0e-5);
+        let planar_zero = dihedral_degrees(
+            Vec3::new(0.0, 1.0, 0.0),
+            zero,
+            Vec3::X,
+            Vec3::new(1.0, 1.0, 0.0),
+        )
+        .unwrap();
+        assert_eq!(planar_zero, 0.0);
+
+        let mut measurements = Measurements::default();
+        measurements.add_angle(0, 1, 2, Some(f32::NAN));
+        assert!(measurements.validate_for_project(3).is_err());
+    }
+
+    #[test]
+    fn impossible_angle_and_dihedral_ranges_are_rejected() {
+        for value in [-0.01, 180.01, f32::NAN, f32::INFINITY] {
+            let mut measurements = Measurements::default();
+            measurements.add_angle(0, 1, 2, Some(value));
+            assert!(measurements.validate_for_project(3).is_err(), "angle {value}");
+        }
+        for value in [-180.01, 180.01, 540.0, f32::NAN, f32::NEG_INFINITY] {
+            let mut measurements = Measurements::default();
+            measurements.add_dihedral(0, 1, 2, 3, Some(value));
+            assert!(measurements.validate_for_project(4).is_err(), "dihedral {value}");
+        }
+        let mut boundaries = Measurements::default();
+        boundaries.add_angle(0, 1, 2, Some(0.0));
+        boundaries.add_angle(0, 2, 1, Some(180.0));
+        boundaries.add_dihedral(0, 1, 2, 3, Some(-180.0));
+        boundaries.add_dihedral(1, 0, 2, 3, Some(180.0));
+        assert!(boundaries.validate_for_project(4).is_ok());
+    }
+
+    #[test]
+    fn invalid_distances_are_rejected_by_project_validation() {
+        let mut measurements = Measurements::default();
+        measurements.new_pair(0, 1, f32::NAN);
+        assert!(measurements.validate_for_project(2).is_err());
+        measurements.pairs[0].distance = f32::INFINITY;
+        assert!(measurements.validate_for_project(2).is_err());
+        measurements.pairs[0].distance = -1.0;
+        assert!(measurements.validate_for_project(2).is_err());
+        measurements.pairs[0].distance = 0.0;
+        assert!(measurements.validate_for_project(2).is_ok());
+    }
+
+    #[test]
+    fn measurement_ron_accepts_existing_values_and_undefined_values() {
+        let existing: AngleMeasure =
+            ron::from_str("(id:1,a:0,b:1,c:2,degrees:104.5)").unwrap();
+        assert_eq!(existing.degrees, Some(104.5));
+        let encoded_existing = ron::ser::to_string(&existing).unwrap();
+        assert!(!encoded_existing.contains("Some"), "{encoded_existing}");
+        let decoded_existing: AngleMeasure = ron::from_str(&encoded_existing).unwrap();
+        assert_eq!(decoded_existing.degrees, Some(104.5));
+        let explicit_some: AngleMeasure =
+            ron::from_str("(id:3,a:0,b:1,c:2,degrees:Some(104.5))").unwrap();
+        assert_eq!(explicit_some.degrees, Some(104.5));
+        let missing: AngleMeasure = ron::from_str("(id:4,a:0,b:1,c:2)").unwrap();
+        assert_eq!(missing.degrees, None);
+        let legacy_dihedral: DihedralMeasure =
+            ron::from_str("(id:1,a:0,b:1,c:2,d:3,degrees:60.0)").unwrap();
+        assert_eq!(legacy_dihedral.degrees, Some(60.0));
+        let missing_dihedral: DihedralMeasure =
+            ron::from_str("(id:2,a:0,b:1,c:2,d:3)").unwrap();
+        assert_eq!(missing_dihedral.degrees, None);
+
+        let undefined: AngleMeasure =
+            ron::from_str("(id:2,a:0,b:1,c:2,degrees:None)").unwrap();
+        assert_eq!(undefined.degrees, None);
+        let encoded = ron::ser::to_string(&undefined).unwrap();
+        let decoded: AngleMeasure = ron::from_str(&encoded).unwrap();
+        assert_eq!(decoded.degrees, None);
     }
 }

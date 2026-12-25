@@ -1,0 +1,26 @@
+Running as unit: beavyr-psi4-limited-control.scope; invocation ID: 684aec61dcb646c8baa6b07376b74d64
+Traceback (most recent call last):
+  File "/home/peter/micromamba/envs/psi4env/bin/psi4", line 375, in <module>
+    exec(content)
+  File "<string>", line 24, in <module>
+  File "/home/peter/micromamba/envs/psi4env/lib/python3.11/site-packages/psi4/driver/driver.py", line 1371, in optimize
+    raise OptimizationConvergenceError("""geometry optimization""", n - 1, wfn)
+
+psi4.driver.p4util.exceptions.OptimizationConvergenceError: Could not converge geometry optimization in 1 iterations.
+
+Printing out the relevant lines from the Psithon --> Python processed input file:
+    units angstrom
+    no_com
+    no_reorient
+    """)
+    psi4.set_options({"basis": "sto-3g", "geom_maxiter": 1})
+--> energy = psi4.optimize("scf")
+    print("BEAVYR_AFTER_OPTIMIZE", energy)
+
+
+!------------------------------------------------------------!
+!                                                            !
+!  Could not converge geometry optimization in 1 iterations. !
+!                                                            !
+!------------------------------------------------------------!
+

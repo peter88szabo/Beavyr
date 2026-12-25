@@ -11,6 +11,8 @@
 //!
 //! Equation numbers refer to Mayo, Olafson & Goddard, *J. Phys. Chem.* **1990**, *94*, 8897.
 
+use super::neighbors::CUTOFF;
+
 /// A 3-vector view into the flat coordinate array.
 type V3 = [f64; 3];
 
@@ -305,10 +307,14 @@ pub fn inversion(
 ///
 /// The paper's exponential-6 (X6) alternative is not implemented. 1-2 and 1-3 pairs are excluded
 /// by the caller; 1-4 pairs are kept at full strength, DREIDING specifying no 1-4 scaling.
+/// `CUTOFF` is the potential cutoff; the neighbor list's larger skin only permits reuse and must
+/// never cause pairs in that skin to contribute energy or forces. The truncation is deliberately
+/// hard (not shifted/switched), so the small energy/force jump at `CUTOFF` is a documented
+/// approximation; see [`super::neighbors::CUTOFF`].
 pub fn vdw_pair(pos: &[f64], grad: &mut [f64], i: usize, j: usize, r0: f64, d0: f64) -> f64 {
     let d = sub(get(pos, i), get(pos, j));
     let r2 = dot(d, d);
-    if r2 < TINY {
+    if r2 < TINY || r2 > CUTOFF * CUTOFF {
         return 0.0;
     }
     let s2 = r0 * r0 / r2;

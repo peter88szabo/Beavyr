@@ -48,35 +48,124 @@ pub fn nice_tick_step(span: f64) -> f64 {
     } else {
         10.0
     };
-    step * magnitude
+    let candidate = step * magnitude;
+    if candidate.is_finite() && candidate > 0.0 {
+        candidate
+    } else {
+        // Subnormal spans can underflow `raw` or `magnitude`; huge spans can overflow the final
+        // multiplication. The original positive finite span is always a safe degenerate fallback.
+        span
+    }
 }
 
-/// The tick positions across an axis: every multiple of `step` strictly
-/// inside the range. A tick exactly on `x_min` is skipped -- it would draw a
-/// gridline on top of the plot's own border.
+/// Tick positions across an axis: multiples of `step` after `x_min` and through
+/// `x_max`. The lower border is excluded so it is not drawn twice; the upper
+/// endpoint is included. Only a few-ULP tolerance is used to recognize a
+/// mathematically exact endpoint despite floating-point multiplication.
 pub fn tick_positions(x_min: f64, x_max: f64, step: f64) -> Vec<f64> {
-    if step <= 0.0 || !(x_max > x_min) {
+    const MAX_TICKS: usize = 1000;
+    if !step.is_finite()
+        || step <= 0.0
+        || !x_min.is_finite()
+        || !x_max.is_finite()
+        || !(x_max > x_min)
+    {
         return Vec::new();
     }
-    let epsilon = step * 1.0e-6;
+    let scale = x_min.abs().max(x_max.abs()).max(step);
+    let tolerance = 8.0 * f64::EPSILON * scale;
+    // A tolerance comparable to the step would make endpoint decisions
+    // ambiguous. Extreme ratios are rejected rather than given a partial axis.
+    if !tolerance.is_finite() || tolerance >= step * 0.25 {
+        return Vec::new();
+    }
+    let beyond_upper = |tick: f64| {
+        if tick <= x_max {
+            false
+        } else {
+            let distance = tick - x_max;
+            !distance.is_finite() || distance > tolerance
+        }
+    };
+    let on_lower = |tick: f64| {
+        if tick <= x_min {
+            true
+        } else {
+            let distance = tick - x_min;
+            distance.is_finite() && distance <= tolerance
+        }
+    };
+    let on_upper = |tick: f64| {
+        if tick < x_max {
+            false
+        } else {
+            let distance = tick - x_max;
+            distance.is_finite() && distance <= tolerance
+        }
+    };
+
     let mut ticks = Vec::new();
     let mut k = (x_min / step).ceil();
-    loop {
-        let tick = k * step;
-        if tick > x_max + epsilon {
+    let mut previous_tick = None;
+    let mut completed = false;
+    // Bound iterations as well as retained ticks: nonfinite or extreme ratios must never leave
+    // the loop spinning without adding a tick.
+    for _ in 0..=MAX_TICKS {
+        if !k.is_finite() {
+            return Vec::new();
+        }
+        let raw_tick = k * step;
+        if !raw_tick.is_finite() {
+            return Vec::new();
+        }
+        // At extreme ratios, k can advance while k*step rounds to the same float. Check every
+        // product, including ticks skipped by the lower-bound test, before accepting the axis.
+        if previous_tick.is_some_and(|previous| raw_tick <= previous) {
+            return Vec::new();
+        }
+        previous_tick = Some(raw_tick);
+        if beyond_upper(raw_tick) {
+            completed = true;
             break;
         }
-        if tick > x_min + epsilon {
+        // A product just below the lower bound by more than roundoff means the
+        // ratio/product pair is not reliable enough to label an axis.
+        if raw_tick < x_min && x_min - raw_tick > tolerance {
+            return Vec::new();
+        }
+        let tick = if on_upper(raw_tick) { x_max } else { raw_tick };
+        if !on_lower(raw_tick) {
+            if !tick.is_finite() || tick <= x_min || tick > x_max {
+                return Vec::new();
+            }
             ticks.push(tick);
+            if ticks.len() > MAX_TICKS {
+                return Vec::new();
+            }
         }
-        k += 1.0;
-        // A degenerate step relative to the range could otherwise spin
-        // forever painting invisible gridlines.
-        if ticks.len() > 1000 {
-            break;
+        let next = k + 1.0;
+        if !next.is_finite() || next == k {
+            return Vec::new();
         }
+        k = next;
     }
-    ticks
+    // The final permitted iteration may have consumed the last in-range tick.
+    // Probe the following product before calling the axis complete; otherwise
+    // an exact-cap axis would be mistaken for a truncated one (or vice versa).
+    if !completed {
+        if !k.is_finite() {
+            return Vec::new();
+        }
+        let next_tick = k * step;
+        if !next_tick.is_finite()
+            || previous_tick.is_some_and(|previous| next_tick <= previous)
+        {
+            return Vec::new();
+        }
+        completed = beyond_upper(next_tick);
+    }
+    // A partial axis is worse than no grid: never present a capped tick list as complete.
+    if completed { ticks } else { Vec::new() }
 }
 
 /// Draws the spectrum, filling the remaining space in `ui`.
@@ -293,10 +382,68 @@ mod tests {
         assert!(tick_positions(200.0, 700.0, 0.0).is_empty());
     }
 
-    /// A step far smaller than the range must not spin the tick loop forever.
+    /// A step far smaller than the range must not spin forever or return a partial axis.
     #[test]
-    fn an_absurdly_fine_step_is_bounded() {
-        let ticks = tick_positions(0.0, 1.0e6, 1.0e-3);
-        assert!(ticks.len() <= 1001);
+    fn an_absurdly_fine_step_is_rejected_rather_than_truncated() {
+        assert!(tick_positions(0.0, 1.0e6, 1.0e-3).is_empty());
+    }
+
+    #[test]
+    fn nonfinite_tick_inputs_yield_no_ticks() {
+        for step in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(tick_positions(0.0, 1.0, step).is_empty(), "step {step}");
+        }
+        for (min, max) in [
+            (f64::NAN, 1.0),
+            (0.0, f64::NAN),
+            (f64::NEG_INFINITY, 0.0),
+            (0.0, f64::INFINITY),
+        ] {
+            assert!(tick_positions(min, max, 0.1).is_empty(), "range {min}..{max}");
+        }
+        assert!(tick_positions(-f64::MAX, f64::MAX, f64::MAX).is_empty());
+    }
+
+    #[test]
+    fn extreme_spans_still_get_a_finite_positive_step() {
+        for span in [f64::from_bits(1), f64::MIN_POSITIVE, f64::MAX] {
+            let step = nice_tick_step(span);
+            assert!(step.is_finite() && step > 0.0, "span {span} gave {step}");
+        }
+    }
+
+    #[test]
+    fn a_stagnating_tick_counter_is_rejected() {
+        assert!(tick_positions(1.0e20, 1.0e20 + 1.0e10, 1.0).is_empty());
+    }
+
+    #[test]
+    fn a_stagnating_tick_product_is_rejected() {
+        assert!(tick_positions(
+            900719925474098.0,
+            900719925474099.0,
+            0.1
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn the_exact_tick_cap_is_complete_but_cap_plus_one_is_rejected() {
+        let ticks = tick_positions(0.0, 1000.0, 1.0);
+        assert_eq!(ticks.len(), 1000);
+        assert_eq!(ticks.first(), Some(&1.0));
+        assert_eq!(ticks.last(), Some(&1000.0));
+        assert!(tick_positions(0.0, 1001.0, 1.0).is_empty());
+    }
+
+    #[test]
+    fn endpoint_roundoff_does_not_change_the_range_policy() {
+        assert!(tick_positions(0.0, 0.9999995, 1.0).is_empty());
+        assert_eq!(tick_positions(0.9999995, 1.5, 1.0), vec![1.0]);
+        assert_eq!(
+            tick_positions(0.3, 0.6, 0.1),
+            vec![0.4, 0.5, 0.6],
+            "decimal endpoint roundoff should not duplicate or omit a tick"
+        );
     }
 }

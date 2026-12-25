@@ -351,6 +351,78 @@ pub fn parse_xyz_first_frame_angstrom(xyz: &str) -> (Vec<String>, Vec<Vec<f64>>,
     (atoms, coords, rows.next().is_some())
 }
 
+/// Parse one complete XYZ frame without silently discarding malformed rows.
+///
+/// The interactive molecule loader deliberately keeps its forgiving parser for
+/// display and editing. Calculation entry points need the opposite contract:
+/// a truncated frame, a non-finite coordinate, or trailing frame data must not
+/// turn into a different, apparently valid geometry. This parser retains the
+/// loader's counted/headerless XYZ and optional-comment conventions, but
+/// returns an error instead of an empty or partial molecule.
+pub(crate) fn parse_xyz_angstrom_strict(
+    xyz: &str,
+) -> Result<(Vec<String>, Vec<Vec<f64>>), String> {
+    let mut lines = xyz.lines().enumerate().peekable();
+    while lines.next_if(|(_, line)| line.trim().is_empty()).is_some() {}
+    let Some((_, first)) = lines.peek() else {
+        return Err("The XYZ input is empty.".into());
+    };
+    let count = match first.trim().parse::<usize>() {
+        Ok(count) => {
+            lines.next();
+            Some(count)
+        }
+        Err(_) => None,
+    };
+    if count == Some(0) {
+        return Err("The XYZ input contains no atoms.".into());
+    }
+    if let Some(count) = count {
+        // Use the same comment disambiguation as the display parser, including
+        // its support for an omitted comment line.
+        xyz_comment(&mut lines, count);
+    }
+
+    let mut atoms = Vec::new();
+    let mut coords = Vec::new();
+    let mut rows = lines.filter(|(_, line)| !line.trim().is_empty());
+    let mut push_row = |line_no: usize, line: &str| -> Result<(), String> {
+        let (symbol, xyz) = xyz_row(line).ok_or_else(|| {
+            format!("Invalid or non-finite XYZ coordinate row at line {}.", line_no + 1)
+        })?;
+        atoms.push(symbol.to_owned());
+        coords.push(xyz.to_vec());
+        Ok(())
+    };
+
+    if let Some(count) = count {
+        for _ in 0..count {
+            let Some((line_no, line)) = rows.next() else {
+                return Err(format!(
+                    "The XYZ frame ends after {} atoms; expected {count}.",
+                    atoms.len()
+                ));
+            };
+            push_row(line_no, line)?;
+        }
+        if let Some((line_no, line)) = rows.next() {
+            return Err(format!(
+                "Unexpected data after the first XYZ frame at line {}: {line:?}. \
+                 Frequency and optimization entry points require one frame.",
+                line_no + 1
+            ));
+        }
+    } else {
+        for (line_no, line) in rows {
+            push_row(line_no, line)?;
+        }
+    }
+    if atoms.is_empty() {
+        return Err("The XYZ input contains no atoms.".into());
+    }
+    Ok((atoms, coords))
+}
+
 /// The placeholder element: not an atom, a position.
 ///
 /// A dummy marks a point in space so a fragment can be built against it -- the
@@ -374,19 +446,34 @@ pub fn is_dummy(symbol: &str) -> bool {
 /// Every path that hands a structure to a program goes through this. A dummy
 /// reaching ORCA or xTB is not a small error: the program stops on an unknown
 /// element, and the user finds out after the queue, not before it.
-pub fn without_dummies(atoms: &[String], positions: &[Vec3]) -> (Vec<String>, Vec<Vec3>) {
+pub fn without_dummies(
+    atoms: &[String],
+    positions: &[Vec3],
+) -> Result<(Vec<String>, Vec<Vec3>), String> {
+    if atoms.len() != positions.len() {
+        return Err(format!(
+            "Atom/position length mismatch: {} atoms but {} positions",
+            atoms.len(),
+            positions.len()
+        ));
+    }
+    if positions.iter().any(|position| !position.is_finite()) {
+        return Err("Cannot filter a geometry with non-finite coordinates".to_string());
+    }
+
     let mut kept_atoms = Vec::with_capacity(atoms.len());
     let mut kept_positions = Vec::with_capacity(positions.len());
-    for (index, symbol) in atoms.iter().enumerate() {
+    for (symbol, position) in atoms.iter().zip(positions) {
         if is_dummy(symbol) {
             continue;
         }
         kept_atoms.push(symbol.clone());
-        if let Some(position) = positions.get(index) {
-            kept_positions.push(*position);
-        }
+        kept_positions.push(*position);
     }
-    (kept_atoms, kept_positions)
+    if kept_atoms.is_empty() {
+        return Err("There are no real atoms left after dummy filtering".to_string());
+    }
+    Ok((kept_atoms, kept_positions))
 }
 
 /// How many dummies are in this structure, for saying so before a run.
@@ -1087,7 +1174,7 @@ mod tests {
             Vec3::new(3.0, 0.0, 0.0),
             Vec3::new(4.0, 0.0, 0.0),
         ];
-        let (kept_atoms, kept_positions) = without_dummies(&atoms, &positions);
+        let (kept_atoms, kept_positions) = without_dummies(&atoms, &positions).unwrap();
         assert_eq!(kept_atoms, syms(&["Fe", "C", "O"]));
         assert_eq!(
             kept_positions,
@@ -1099,5 +1186,21 @@ mod tests {
         );
         assert_eq!(dummy_count(&atoms), 2);
         assert_eq!(dummy_count(&kept_atoms), 0);
+    }
+
+    #[test]
+    fn dummy_filter_rejects_malformed_empty_and_nonfinite_inputs() {
+        let atoms = syms(&["H", "X"]);
+        let error = without_dummies(&atoms, &[Vec3::ZERO]).unwrap_err();
+        assert!(error.contains("length mismatch"), "{error}");
+
+        let all_dummy = syms(&["X", "Xx"]);
+        let error = without_dummies(&all_dummy, &[Vec3::ZERO, Vec3::ONE]).unwrap_err();
+        assert!(error.contains("no real atoms"), "{error}");
+
+        let mut nonfinite = vec![Vec3::ZERO, Vec3::ONE];
+        nonfinite[1].x = f32::NAN;
+        let error = without_dummies(&atoms, &nonfinite).unwrap_err();
+        assert!(error.contains("non-finite"), "{error}");
     }
 }

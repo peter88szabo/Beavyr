@@ -149,6 +149,13 @@ pub fn parse_multi_xyz(text: &str) -> Result<Vec<TrajectoryFrame>, String> {
                 count_line_text.trim()
             )
         })?;
+        if count == 0 {
+            return Err(format!(
+                "Trajectory frame {} at line {} contains no atoms",
+                frame_idx + 1,
+                count_line_no
+            ));
+        }
         if let Some(expected) = expected_count {
             if count != expected {
                 return Err(format!(
@@ -703,6 +710,12 @@ mod default_tests {
     #[test]
     fn playback_follows_bond_changes_by_default() {
         assert!(!TrajectoryState::default().fixed_bonds);
+    }
+
+    #[test]
+    fn zero_atom_frames_are_rejected() {
+        assert!(parse_multi_xyz("0\ncomment\n").is_err());
+        assert!(parse_multi_xyz("1\n\nH 0 0 0\n0\ncomment\n").is_err());
     }
 
     #[test]

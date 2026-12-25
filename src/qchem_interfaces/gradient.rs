@@ -48,19 +48,35 @@ pub fn unsupported_reason(program: QcProgram) -> Option<&'static str> {
     }
 }
 
-/// An XYZ file, from coordinates in bohr.
-/// The structure as an XYZ file, for a program to read.
+fn validate_input(atoms: &[String], coords_bohr: &[f64]) -> Result<(), String> {
+    crate::calculation_geometry::ensure_real_atoms(atoms)?;
+    let expected = atoms
+        .len()
+        .checked_mul(3)
+        .ok_or_else(|| "Too many atoms for a coordinate array".to_string())?;
+    if coords_bohr.len() != expected {
+        return Err(format!(
+            "Coordinate length mismatch: got {}, expected {}",
+            coords_bohr.len(),
+            expected
+        ));
+    }
+    if coords_bohr.iter().any(|value| !value.is_finite()) {
+        return Err("Coordinates must be finite".into());
+    }
+    Ok(())
+}
+
+/// An XYZ file from aligned real atoms and coordinates in bohr.
 ///
-/// Dummies are left out, and the header counts what is written: they are
-/// positions the user built against, and no program here accepts one.
-pub fn xyz_text(atoms: &[String], coords_bohr: &[f64], comment: &str) -> String {
-    let kept: Vec<(&String, &[f64])> = atoms
-        .iter()
-        .zip(coords_bohr.chunks_exact(3))
-        .filter(|(symbol, _)| !crate::molecule::is_dummy(symbol))
-        .collect();
-    let mut text = format!("{}\n{comment}\n", kept.len());
-    for (symbol, xyz) in kept {
+/// Panel preparation removes drawing dummies deliberately. This low-level writer rejects them so
+/// its atom count cannot diverge from the count later used to parse the gradient.
+pub fn xyz_text(atoms: &[String], coords_bohr: &[f64], comment: &str) -> Result<String, String> {
+    let canonical_atoms = crate::calculation_geometry::canonical_real_atoms(atoms)?;
+    let atoms = canonical_atoms.as_slice();
+    validate_input(atoms, coords_bohr)?;
+    let mut text = format!("{}\n{comment}\n", atoms.len());
+    for (symbol, xyz) in atoms.iter().zip(coords_bohr.chunks_exact(3)) {
         text.push_str(&format!(
             "{symbol:<3} {:16.10} {:16.10} {:16.10}\n",
             xyz[0] * BOHR_TO_ANGSTROM,
@@ -68,7 +84,7 @@ pub fn xyz_text(atoms: &[String], coords_bohr: &[f64], comment: &str) -> String 
             xyz[2] * BOHR_TO_ANGSTROM
         ));
     }
-    text
+    Ok(text)
 }
 
 /// Writes whatever input `program` needs for one energy and gradient.
@@ -90,6 +106,9 @@ pub fn prepare(
     if let Some(reason) = unsupported_reason(program) {
         return Err(reason.to_string());
     }
+    validate_input(atoms, coords_bohr)?;
+    let canonical_atoms = crate::calculation_geometry::canonical_real_atoms(atoms)?;
+    let atoms = canonical_atoms.as_slice();
     std::fs::create_dir_all(workdir)
         .map_err(|e| format!("Could not create the run directory: {e}"))?;
 
@@ -100,8 +119,16 @@ pub fn prepare(
             gradient_path(program, workdir),
             energy_source(program, workdir),
         ] {
-            if stale.is_file() {
-                let _ = std::fs::remove_file(&stale);
+            match std::fs::remove_file(&stale) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(format!(
+                        "Could not clear previous {} artifact {}: {error}",
+                        program.label(),
+                        stale.display()
+                    ));
+                }
             }
         }
     }
@@ -116,7 +143,7 @@ pub fn prepare(
         QcProgram::Xtb | QcProgram::Behemoth => {
             std::fs::write(
                 workdir.join(GEOMETRY_FILE),
-                xyz_text(atoms, coords_bohr, "Beavyr energy/gradient"),
+                xyz_text(atoms, coords_bohr, "Beavyr energy/gradient")?,
             )
             .map_err(|e| format!("Could not write the geometry: {e}"))?;
         }
@@ -315,17 +342,59 @@ fn energy_source(program: QcProgram, workdir: &Path) -> PathBuf {
     }
 }
 
-/// Reads the energy and gradient back, in Hartree and Hartree per bohr.
-///
-/// `captured` is whatever the caller redirected the process's output to. Some
-/// programs put the energy there and some in a file of their own, which is why
-/// both are consulted.
+/// Reads a non-ORCA energy and gradient using the original atom-count API.
+/// ORCA requires [`read_with_geometry`], because an atom count alone cannot
+/// establish that the gradient belongs to the submitting structure.
 pub fn read(
     program: QcProgram,
     workdir: &Path,
     natoms: usize,
     captured: &str,
 ) -> Result<(f64, Vec<f64>), String> {
+    read_impl(program, workdir, natoms, None, captured)
+}
+
+/// Reads energy and gradient after validating the submitting geometry.
+/// ORCA additionally compares the `.engrad` elements and coordinates with this
+/// reference before returning any values.
+pub fn read_with_geometry(
+    program: QcProgram,
+    workdir: &Path,
+    atoms: &[String],
+    coords_bohr: &[f64],
+    captured: &str,
+) -> Result<(f64, Vec<f64>), String> {
+    read_impl(
+        program,
+        workdir,
+        atoms.len(),
+        Some((atoms, coords_bohr)),
+        captured,
+    )
+}
+
+fn read_impl(
+    program: QcProgram,
+    workdir: &Path,
+    natoms: usize,
+    geometry: Option<(&[String], &[f64])>,
+    captured: &str,
+) -> Result<(f64, Vec<f64>), String> {
+    let expected_gradient = natoms
+        .checked_mul(3)
+        .ok_or_else(|| "Too many atoms for a gradient array".to_string())?;
+    if natoms == 0 {
+        return Err("Cannot read a gradient for zero atoms".to_string());
+    }
+    if let Some((atoms, coords_bohr)) = geometry {
+        validate_input(atoms, coords_bohr)?;
+    }
+    if program == QcProgram::Orca && geometry.is_none() {
+        return Err(
+            "ORCA gradient reads require the submitting geometry; use read_with_geometry."
+                .to_string(),
+        );
+    }
     let gradient_file = gradient_path(program, workdir);
 
     let (energy, gradient) = match program {
@@ -344,6 +413,10 @@ pub fn read(
             let text = std::fs::read_to_string(&gradient_file)
                 .map_err(|_| "ORCA wrote no .engrad file".to_string())?;
             let parsed = super::orca_engrad::parse_orca_engrad(&text)?;
+            let (atoms, coords_bohr) = geometry.ok_or_else(|| {
+                "ORCA gradient reads require the submitting geometry".to_string()
+            })?;
+            parsed.check_matches(atoms, coords_bohr)?;
             (parsed.energy_hartree, parsed.gradient_bohr)
         }
         QcProgram::Psi4 | QcProgram::Psi4Py => {
@@ -394,7 +467,7 @@ pub fn read(
     if !energy.is_finite() {
         return Err(format!("{} returned a non-finite energy", program.label()));
     }
-    if gradient.len() != natoms * 3 {
+    if gradient.len() != expected_gradient {
         return Err(format!(
             "{} returned {} gradient components for {natoms} atoms",
             program.label(),
@@ -446,10 +519,52 @@ mod tests {
     /// structure by a factor of two and still look like a molecule.
     #[test]
     fn the_geometry_is_written_in_angstrom() {
-        let text = xyz_text(&atoms(), &[0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 3.0], "x");
+        let text = xyz_text(&atoms(), &[0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 3.0], "x")
+            .unwrap();
         let second: Vec<&str> = text.lines().nth(2).unwrap().split_whitespace().collect();
         let z: f64 = second[3].parse().unwrap();
         assert!((z - BOHR_TO_ANGSTROM).abs() < 1.0e-9, "one bohr is 0.529 Å, got {z}");
+    }
+
+    #[test]
+    fn gradient_input_is_validated_before_touching_the_workdir() {
+        let root = crate::qchem_interfaces::xtb_optimize::create_xtb_run_dir(
+            &std::env::temp_dir(),
+        )
+        .unwrap();
+        let workdir = root.join("must-not-be-created");
+        let dummy = vec!["He".to_string(), "X".to_string()];
+        let error = prepare(
+            QcProgram::Xtb,
+            &workdir,
+            &dummy,
+            &[0.0; 6],
+            0,
+            1,
+            &MethodConfig::default(),
+        )
+        .unwrap_err();
+        assert!(error.contains("Dummy"), "{error}");
+        assert!(!workdir.exists());
+        assert!(xyz_text(&dummy, &[0.0; 6], "x").is_err());
+        assert!(xyz_text(&atoms(), &[0.0; 2], "x").is_err());
+        assert!(xyz_text(&atoms(), &[f64::NAN; 9], "x").is_err());
+        let unknown = vec!["Energy".to_string()];
+        assert!(prepare(
+            QcProgram::Xtb,
+            &workdir,
+            &unknown,
+            &[0.0; 3],
+            0,
+            1,
+            &MethodConfig::default(),
+        )
+        .is_err());
+        assert!(!workdir.exists());
+        let lowercase = vec!["h".to_string()];
+        let text = xyz_text(&lowercase, &[0.0; 3], "x").unwrap();
+        assert!(text.lines().nth(2).unwrap().starts_with('H'), "{text}");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// Every program but the force field can provide a surface to walk on.
@@ -570,5 +685,47 @@ mod tests {
         for program in [QcProgram::Orca, QcProgram::Psi4, QcProgram::PySCF] {
             assert_eq!(method_for(program, &config), QcMethod::Dft, "{program:?}");
         }
+    }
+
+    fn one_atom_engrad(gradient: &str) -> String {
+        format!(
+            "#\n# Number of atoms\n#\n1\n#\n# The current total energy in Eh\n#\n-1.0\n#\n# The current gradient in Eh/bohr\n#\n{gradient}\n#\n# The atomic numbers and current coordinates in Bohr\n#\n1 0.0 0.0 0.0\n"
+        )
+    }
+
+    #[test]
+    fn orca_reader_checks_the_submitting_geometry_and_rejects_legacy_bypass() {
+        let dir = std::env::temp_dir().join(format!(
+            "beavyr-orca-gradient-reader-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = gradient_path(QcProgram::Orca, &dir);
+        std::fs::write(&path, one_atom_engrad("0.0\n0.0\n0.0")).unwrap();
+        let atoms = vec!["H".to_string()];
+        let coordinates = [0.0; 3];
+        let (energy, gradient) =
+            read_with_geometry(QcProgram::Orca, &dir, &atoms, &coordinates, "").unwrap();
+        assert_eq!(energy, -1.0);
+        assert_eq!(gradient, [0.0; 3]);
+
+        let mut moved = coordinates;
+        moved[0] = 0.01;
+        assert!(read_with_geometry(QcProgram::Orca, &dir, &atoms, &moved, "").is_err());
+        assert!(read_with_geometry(
+            QcProgram::Orca,
+            &dir,
+            &["He".to_string()],
+            &coordinates,
+            ""
+        )
+        .is_err());
+        let legacy = read(QcProgram::Orca, &dir, 1, "").unwrap_err();
+        assert!(legacy.contains("read_with_geometry"), "{legacy}");
+
+        std::fs::write(&path, one_atom_engrad("NaN\n0.0\n0.0")).unwrap();
+        assert!(read_with_geometry(QcProgram::Orca, &dir, &atoms, &coordinates, "").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

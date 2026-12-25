@@ -236,6 +236,7 @@ fn run_block(
         if button.clicked_once() {
             if let Err(error) = crate::calculation_geometry::prepare_display(ui.ctx(), mol) {
                 task.last_message = Some(error);
+                task.last_is_error = true;
                 return;
             }
             task.start(

@@ -317,7 +317,7 @@ fn masses_from_atoms(atoms: &[String], opts: &IrcOptions) -> Result<Vec<f64>> {
     let table = AtomicMasses::new();
     let mut masses = Vec::with_capacity(atoms.len());
     for atom in atoms {
-        let m = table.get_mass(atom);
+        let m = table.get_mass(atom)?;
         if m <= 0.0 || !m.is_finite() {
             bail!("IRC requires positive finite atomic mass for {atom}");
         }
@@ -965,4 +965,37 @@ pub fn follow_irc<O: Objective>(
         trajectory_file,
         profile_file: opts.profile_file,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_masses_fail_and_explicit_overrides_are_validated() {
+        let atoms = vec!["H".to_string(), "Xx".to_string()];
+        let error = masses_from_atoms(&atoms, &IrcOptions::default())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Xx"), "{error}");
+
+        let options = IrcOptions {
+            masses_amu: Some(vec![1.0, 2.0]),
+            ..IrcOptions::default()
+        };
+        assert_eq!(masses_from_atoms(&atoms, &options).unwrap(), [1.0, 2.0]);
+
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let options = IrcOptions {
+                masses_amu: Some(vec![1.0, bad]),
+                ..IrcOptions::default()
+            };
+            assert!(masses_from_atoms(&atoms, &options).is_err(), "mass {bad}");
+        }
+        let options = IrcOptions {
+            masses_amu: Some(vec![1.0]),
+            ..IrcOptions::default()
+        };
+        assert!(masses_from_atoms(&atoms, &options).is_err());
+    }
 }

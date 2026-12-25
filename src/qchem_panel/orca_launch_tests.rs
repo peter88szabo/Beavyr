@@ -70,6 +70,116 @@ fn configured_orca_runs_without_a_path_mpi_precheck() {
 }
 
 #[test]
+fn unconverged_combined_orca_does_not_expose_or_export_its_hessian() {
+    let root = std::env::temp_dir().join(format!(
+        "beavyr-orca-unconverged-combined-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let binary = root.join("fake-orca");
+    fs::write(
+        &binary,
+        r#"#!/bin/sh
+cat > orca_job.xyz <<'EOF'
+2
+Coordinates from ORCA-job orca_job E -1.1
+H 0 0 0
+H 0 0 0.74
+EOF
+printf 'this is not an adoption-ready Hessian\n' > orca_job.hess
+printf 'OPTIMIZATION DID NOT CONVERGE\nORCA TERMINATED NORMALLY\n'
+exit 0
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    let workdir = root.join("run");
+    let output = run_cancellable(
+        QcProgram::Orca,
+        Some(QcMethod::Hf),
+        JobType::OptimizeThenFrequencies,
+        &binary,
+        &workdir,
+        &["H".into(), "H".into()],
+        &[0.0, 0.0, 0.0, 0.0, 0.0, 0.74],
+        0,
+        1,
+        &MethodConfig {
+            nproc: 1,
+            ..Default::default()
+        },
+        ExcitedStateOptions::default(),
+        false,
+        Some("! RHF def2-SVP Opt Freq\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n"),
+        &AtomicBool::new(false),
+        &Mutex::new(None),
+    )
+    .unwrap_or_else(|error| panic!("partial output should remain diagnosable: {error}"));
+    assert_eq!(output.converged, Some(false));
+    assert!(output.hessian_path.is_none());
+    assert!(!output
+        .saveable
+        .iter()
+        .any(|(label, _)| label.contains("Hessian")));
+    assert!(workdir.join("orca_job.hess").is_file());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn reused_orca_workdir_cannot_donate_a_stale_hessian() {
+    let root = std::env::temp_dir().join(format!(
+        "beavyr-orca-stale-hessian-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let binary = root.join("fake-orca");
+    fs::write(&binary, "#!/bin/sh\nprintf 'ORCA TERMINATED NORMALLY\\n'\nexit 0\n")
+        .unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    let workdir = root.join("run");
+    fs::create_dir_all(&workdir).unwrap();
+    let files = orca_run::job_files(&workdir);
+    for path in [
+        &files.trajectory,
+        &files.final_geometry,
+        &files.hessian,
+        &files.engrad,
+    ] {
+        fs::write(path, "stale\n").unwrap();
+    }
+    let error = run_cancellable(
+        QcProgram::Orca,
+        Some(QcMethod::Hf),
+        JobType::Frequencies,
+        &binary,
+        &workdir,
+        &["H".into(), "H".into()],
+        &[0.0, 0.0, 0.0, 0.0, 0.0, 0.74],
+        0,
+        1,
+        &MethodConfig {
+            nproc: 1,
+            ..Default::default()
+        },
+        ExcitedStateOptions::default(),
+        false,
+        Some("! RHF def2-SVP Freq\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n"),
+        &AtomicBool::new(false),
+        &Mutex::new(None),
+    )
+    .err()
+    .expect("a new run without a Hessian must not reuse the stale file");
+    assert!(error.contains("no Hessian"), "{error}");
+    assert!(!files.hessian.exists());
+    assert!(!files.trajectory.exists());
+    assert!(!files.final_geometry.exists());
+    assert!(!files.engrad.exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 #[ignore = "Runs the supplied ORCA executable on BEAVYR_ORCA_INPUT"]
 fn real_orca_runs_the_supplied_input_unchanged() {
     let binary = std::env::var_os("BEAVYR_ORCA").expect("Set BEAVYR_ORCA to the executable");

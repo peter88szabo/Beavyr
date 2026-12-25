@@ -221,7 +221,14 @@ impl XtbOptimizationTask {
         if self.is_running() {
             return;
         }
-        let input_xyz = write_xyz_string(&mol.atoms, &mol.pos);
+        let input_xyz = match write_xyz_string(&mol.atoms, &mol.pos) {
+            Ok(text) => text,
+            Err(error) => {
+                self.last_message = Some(error);
+                self.last_is_error = true;
+                return;
+            }
+        };
         let explicit_molecule = (program == QcProgram::Dreiding).then(|| mol.clone());
         // Owned, because the task outlives the caller's borrow.
         let method = method.clone();
@@ -276,6 +283,33 @@ impl XtbOptimizationTask {
     }
 }
 
+fn program_geometry_convergence(program: QcProgram, log: &str) -> Option<bool> {
+    match program {
+        QcProgram::Xtb => parse_geometry_convergence(log),
+        QcProgram::Behemoth => super::behemoth::parse_geometry_convergence(log),
+        QcProgram::Dreiding => parse_dreiding_convergence(log),
+        QcProgram::Psi4 | QcProgram::Psi4Py => {
+            super::psi4_run::parse_geometry_convergence(log)
+        }
+        QcProgram::PySCF => super::pyscf_run::parse_geometry_convergence(log),
+        QcProgram::Orca => super::orca_run::parse_geometry_convergence(log),
+        _ => None,
+    }
+}
+
+fn explicit_geometry_status_required(program: QcProgram) -> bool {
+    matches!(
+        program,
+        QcProgram::Xtb
+            | QcProgram::Behemoth
+            | QcProgram::Dreiding
+            | QcProgram::Psi4
+            | QcProgram::Psi4Py
+            | QcProgram::PySCF
+            | QcProgram::Orca
+    )
+}
+
 /// Poll the running task and, once it finishes, apply the result: load a
 /// successful trajectory (auto-playing it, per the user's own choice) or
 /// surface the failure message. The displayed structure is left untouched on
@@ -286,6 +320,8 @@ pub fn poll_xtb_optimization(
     mut traj: ResMut<TrajectoryState>,
     mut mol: ResMut<Molecule>,
     mut settings: ResMut<MolSettings>,
+    mut freq_panel: ResMut<super::xtb_freq::XtbFreqPanelState>,
+    mut freq_task: ResMut<super::xtb_freq::XtbFrequencyTask>,
     mut cam: Query<&mut crate::camera::OrbitCamera>,
     mut ev_changed: MessageWriter<MoleculeChanged>,
 ) {
@@ -306,14 +342,48 @@ pub fn poll_xtb_optimization(
 
     match result {
         Ok(output) => {
-            if let Some(dir) = &run_dir {
-                discard_xtb_run_dir(dir);
-            }
+            let convergence = xtb_task
+                .last_program
+                .and_then(|program| program_geometry_convergence(program, &output.log));
+            let convergence_error = match convergence {
+                Some(false) => Some(
+                    "optimization did not converge; the trajectory is retained as an unconverged result",
+                ),
+                None if xtb_task
+                    .last_program
+                    .is_some_and(explicit_geometry_status_required) => Some(
+                    "optimization ended without an explicit convergence status; the trajectory is retained as unconverged",
+                ),
+                _ => None,
+            };
             match trajectory::parse_multi_xyz(&output.trajectory_text) {
+                Ok(frames) if frames.is_empty() => {
+                    xtb_task.last_message = Some(match &run_dir {
+                        Some(dir) => format!(
+                            "The optimization returned no trajectory frames; no success was reported (see {})",
+                            dir.display()
+                        ),
+                        None => "The optimization returned no trajectory frames; no success was reported".into(),
+                    });
+                    xtb_task.last_is_error = true;
+                }
                 Ok(frames) => {
+                    super::xtb_freq::invalidate_frequency_for_new_geometry(
+                        &mut freq_panel,
+                        &mut freq_task,
+                        &mut traj,
+                    );
+                    if let Some(dir) = &run_dir {
+                        discard_xtb_run_dir(dir);
+                    }
                     let frame_count = frames.len();
+                    let unconverged = convergence_error.is_some();
                     traj.frames = frames;
-                    traj.current_frame = 0;
+                    traj.current_frame = if unconverged {
+                        frame_count.saturating_sub(1)
+                    } else {
+                        0
+                    };
                     traj.accum = 0.0;
                     traj.last_applied = None;
                     traj.overlay_dirty = true;
@@ -334,7 +404,7 @@ pub fn poll_xtb_optimization(
                     // ping-pong back and forth makes no physical sense.
                     traj.mode = trajectory::PlaybackMode::Once;
                     traj.direction = 1;
-                    traj.playing = true;
+                    traj.playing = !unconverged;
 
                     let energy_text = output
                         .final_energy_hartree
@@ -359,16 +429,29 @@ pub fn poll_xtb_optimization(
                         .last_program
                         .map(|p| p.label())
                         .unwrap_or("The optimizer");
-                    xtb_task.last_message = Some(format!(
-                        "{program} optimization succeeded ({frame_count} frames\
-                         {cycle_text}{energy_text}{time_text}). \
-                         Open the Trajectory tool to watch or replay it."
-                    ));
-                    xtb_task.last_is_error = false;
+                    if let Some(error) = convergence_error {
+                        xtb_task.last_message = Some(format!(
+                            "{program} {error} ({frame_count} frames{cycle_text}{energy_text}{time_text}). \
+                             Open the Trajectory tool to inspect the unconverged path."
+                        ));
+                        xtb_task.last_is_error = true;
+                    } else {
+                        xtb_task.last_message = Some(format!(
+                            "{program} optimization succeeded ({frame_count} frames\
+                             {cycle_text}{energy_text}{time_text}). \
+                             Open the Trajectory tool to watch or replay it."
+                        ));
+                        xtb_task.last_is_error = false;
+                    }
                 }
                 Err(err) => {
-                    xtb_task.last_message =
-                        Some(format!("xTB finished, but its trajectory could not be read: {err}"));
+                    xtb_task.last_message = Some(match &run_dir {
+                        Some(dir) => format!(
+                            "The optimization trajectory could not be read: {err} (see {})",
+                            dir.display()
+                        ),
+                        None => format!("The optimization trajectory could not be read: {err}"),
+                    });
                     xtb_task.last_is_error = true;
                 }
             }
@@ -401,6 +484,11 @@ pub fn poll_xtb_optimization(
                 if let Ok(text) = fs::read_to_string(dir.join("xtbopt.log")) {
                     if let Ok(frames) = trajectory::parse_multi_xyz(&text) {
                         if !frames.is_empty() {
+                            super::xtb_freq::invalidate_frequency_for_new_geometry(
+                                &mut freq_panel,
+                                &mut freq_task,
+                                &mut traj,
+                            );
                             let frame_count = frames.len();
                             traj.frames = frames;
                             traj.current_frame = frame_count - 1;
@@ -1202,8 +1290,8 @@ pub fn python_environment_row(
 /// A dummy is a position the user put there to build against, not an atom;
 /// every program this feeds would stop on the unknown element, after the
 /// queue rather than before it.
-pub fn write_xyz_string(atoms: &[String], pos: &[Vec3]) -> String {
-    let (atoms, pos) = crate::molecule::without_dummies(atoms, pos);
+pub fn write_xyz_string(atoms: &[String], pos: &[Vec3]) -> Result<String, String> {
+    let (atoms, pos) = crate::molecule::without_dummies(atoms, pos)?;
     let mut out = format!("{}\n\n", atoms.len());
     for (symbol, p) in atoms.iter().zip(&pos) {
         out.push_str(&format!(
@@ -1211,7 +1299,7 @@ pub fn write_xyz_string(atoms: &[String], pos: &[Vec3]) -> String {
             p.x, p.y, p.z
         ));
     }
-    out
+    Ok(out)
 }
 
 /// Write calculation input directly from an `f64` Angstrom coordinate slice.
@@ -1515,6 +1603,7 @@ pub(crate) fn write_psi4_job(
     method: &MethodConfig,
 ) -> Result<(), String> {
     use crate::qchem_interfaces::job::QcMethod;
+    super::psi4_run::clear_previous_outputs(workdir)?;
     let files = super::psi4_run::job_files(workdir);
     let excited = crate::qchem_interfaces::job::ExcitedStateOptions::default();
     let (path, text) = match psi4_route(program) {
@@ -1567,6 +1656,40 @@ fn parse_final_energy(trajectory_text: &str) -> Option<f64> {
         .and_then(|tok| tok.parse::<f64>().ok())
 }
 
+/// Explicit xTB geometry-optimization status, independent of SCF convergence
+/// and of the process exit code. These literals were checked against xTB
+/// 6.7.1 success and one-cycle-limit output; missing evidence stays `None`.
+pub(crate) fn parse_geometry_convergence(stdout: &str) -> Option<bool> {
+    let upper = stdout.to_ascii_uppercase();
+    let converged = upper.rfind("GEOMETRY OPTIMIZATION CONVERGED");
+    let failed = upper.rfind("FAILED TO CONVERGE GEOMETRY OPTIMIZATION");
+    match (converged, failed) {
+        (Some(success), Some(failure)) => Some(success > failure),
+        (Some(_), None) => Some(true),
+        (None, Some(_)) => Some(false),
+        (None, None) => None,
+    }
+}
+
+fn parse_dreiding_convergence(stdout: &str) -> Option<bool> {
+    // As with Behemoth, select the latest candidate before parsing it. A
+    // malformed new status must not fall back to an older converged summary.
+    let line = stdout.lines().rev().find(|line| {
+        line.trim_start().split_whitespace().next() == Some("converged")
+    })?;
+    let mut fields = line.trim_start().split_whitespace();
+    fields.next();
+    let value = fields.next()?;
+    if fields.next().is_some() {
+        return None;
+    }
+    match value {
+        "yes" => Some(true),
+        "no" => Some(false),
+        _ => None,
+    }
+}
+
 /// Runs a geometry optimization with whichever program was chosen.
 ///
 /// The process handling -- spawn, poll, cancel, kill -- is the same whatever
@@ -1585,10 +1708,19 @@ pub(crate) fn run_optimize_cancellable(
     cancel: &AtomicBool,
     child_slot: &Mutex<Option<Child>>,
 ) -> Result<XtbOptimizationOutput, String> {
+    // Parse and validate before the built-in backend or any external backend
+    // can create a directory, write an input, or launch a process.
+    let (validated_atoms, validated_positions) =
+        crate::calculation_geometry::real_xyz_input(input_xyz)?;
+    // Headerless XYZ and an omitted comment are accepted at the API boundary,
+    // but every consumer receives the same canonical, counted frame that was
+    // validated. In particular, an atom row must never become an engine's
+    // comment line because the original byte stream is forwarded unchanged.
+    let canonical_xyz = write_xyz_string_f64(&validated_atoms, &validated_positions)?;
     // DREIDING is part of Beavyr: no executable, no child process, nothing to cancel. It answers
     // here, before any of the machinery below.
     if program == QcProgram::Dreiding {
-        return super::dreiding_run::optimize(workdir, input_xyz);
+        return super::dreiding_run::optimize(workdir, &canonical_xyz);
     }
     // A backend reached through Python has no executable to check: it is run
     // with `python3` from Beavyr's own environment, whose suitability the panel
@@ -1597,7 +1729,7 @@ pub(crate) fn run_optimize_cancellable(
         return Err(format!("{} path is empty", program.label()));
     }
     fs::create_dir_all(workdir).map_err(|e| format!("Failed to create workdir: {e}"))?;
-    fs::write(workdir.join("input.xyz"), input_xyz)
+    fs::write(workdir.join("input.xyz"), &canonical_xyz)
         .map_err(|e| format!("Failed to write input.xyz: {e}"))?;
 
     // ORCA and PySCF are told what to do by a file rather than by flags, so
@@ -1607,25 +1739,22 @@ pub(crate) fn run_optimize_cancellable(
         QcProgram::Mrcc => return Err("Use the Quantum Chemistry panel for MRCC calculations.".into()),
         QcProgram::StdaXtb => return Err("sTDA-xTB calculates spectra only.".into()),
         QcProgram::So3lr => super::so3lr_run::write_xyz_job(
-            workdir, super::job::JobType::Optimize, input_xyz, charge, multiplicity, method,
+            workdir, super::job::JobType::Optimize, &canonical_xyz, charge, multiplicity, method,
         )?,
         QcProgram::Orca => {
-            let (_, atoms, coords) = crate::molecule::parse_xyz_angstrom(input_xyz);
-            let flat: Vec<f64> = coords.into_iter().flatten().collect();
+            super::orca_run::clear_previous_outputs(workdir)?;
             let text = super::orca_run::input_text(
                 crate::qchem_interfaces::job::JobType::Optimize,
                 charge,
                 multiplicity,
                 method,
                 &method.orca_extra,
-                &super::orca_run::xyz_body(&atoms, &flat),
+                &super::orca_run::xyz_body(&validated_atoms, &validated_positions),
             );
             fs::write(super::orca_run::job_files(workdir).input, text)
                 .map_err(|e| format!("Failed to write the ORCA input: {e}"))?;
         }
         QcProgram::PySCF => {
-            let (_, atoms, coords) = crate::molecule::parse_xyz_angstrom(input_xyz);
-            let flat: Vec<f64> = coords.into_iter().flatten().collect();
             let text = super::pyscf_run::script_text(
                 crate::qchem_interfaces::job::JobType::Optimize,
                 charge,
@@ -1636,21 +1765,19 @@ pub(crate) fn run_optimize_cancellable(
                 // These panels do not offer the orbital toggle; the general
                 // Quantum Chemistry panel does.
                 false,
-                &atoms,
-                &flat,
+                &validated_atoms,
+                &validated_positions,
             );
             fs::write(super::pyscf_run::job_files(workdir).script, text)
                 .map_err(|e| format!("Failed to write the PySCF script: {e}"))?;
         }
         QcProgram::Psi4 | QcProgram::Psi4Py => {
-            let (_, atoms, coords) = crate::molecule::parse_xyz_angstrom(input_xyz);
-            let flat: Vec<f64> = coords.into_iter().flatten().collect();
             write_psi4_job(
                 program,
                 crate::qchem_interfaces::job::JobType::Optimize,
                 workdir,
-                &atoms,
-                &flat,
+                &validated_atoms,
+                &validated_positions,
                 charge,
                 multiplicity,
                 method,
@@ -1782,6 +1909,14 @@ pub(crate) fn run_optimize_cancellable(
             program.label()
         ));
     }
+    if status.success() && matches!(program, QcProgram::Psi4 | QcProgram::Psi4Py) {
+        let log = super::psi4_run::captured_output(
+            workdir,
+            &stdout_path,
+            &workdir.join("xtb.stderr"),
+        );
+        super::psi4_run::check_output(psi4_route(program), &log, true)?;
+    }
 
     let (trajectory_text, final_energy_hartree) = match program {
         QcProgram::So3lr => {
@@ -1858,6 +1993,11 @@ pub(crate) fn run_optimize_cancellable(
     // The same file the run was redirected to, which for ORCA is its own
     // `.out` rather than the shared name.
     let log = fs::read_to_string(&stdout_path).unwrap_or_default();
+    if program == QcProgram::Xtb {
+        if let Some(line) = log.lines().find(|line| line.contains("Unknown option")) {
+            return Err(format!("xTB rejected its input: {line}"));
+        }
+    }
 
     Ok(XtbOptimizationOutput {
         trajectory_text,
@@ -1940,11 +2080,36 @@ mod tests {
     fn write_xyz_string_round_trips_through_parse_xyz_angstrom() {
         let atoms = vec!["O".to_string(), "H".to_string()];
         let pos = vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.96)];
-        let text = write_xyz_string(&atoms, &pos);
+        let text = write_xyz_string(&atoms, &pos).unwrap();
         let (n, parsed_atoms, parsed_pos) = crate::molecule::parse_xyz_angstrom(&text);
         assert_eq!(n, 2);
         assert_eq!(parsed_atoms, atoms);
         assert!((parsed_pos[1][2] - 0.96).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn vec3_xyz_writer_rejects_bad_counts_and_preserves_dummy_alignment() {
+        let atoms = vec!["H".to_string(), "X".to_string()];
+        assert!(write_xyz_string(&atoms, &[Vec3::ZERO]).is_err());
+
+        let all_dummy = vec!["X".to_string(), "Xx".to_string()];
+        assert!(write_xyz_string(&all_dummy, &[Vec3::ZERO, Vec3::ONE]).is_err());
+
+        let atoms = vec!["H".to_string(), "X".to_string(), "H".to_string()];
+        let mut nonfinite = vec![Vec3::ZERO, Vec3::ONE, Vec3::ZERO];
+        nonfinite[1].x = f32::NAN;
+        assert!(write_xyz_string(&atoms, &nonfinite).is_err());
+
+        let positions = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(9.0, 9.0, 9.0),
+            Vec3::new(1.0, 0.0, 0.0),
+        ];
+        let text = write_xyz_string(&atoms, &positions).unwrap();
+        assert_eq!(text.lines().next(), Some("2"));
+        assert_eq!(text.lines().count(), 4, "header, comment, and two real rows");
+        assert!(!text.contains('X'));
+        assert!(text.contains("1.00000000"), "{text}");
     }
 
     #[test]
@@ -2101,7 +2266,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let child_slot = Mutex::new(None);
         let workdir = xtb_scratch_dir().join(format!("test_fail_{}", std::process::id()));
-        let input_xyz = write_xyz_string(&atoms, &pos);
+        let input_xyz = write_xyz_string(&atoms, &pos).unwrap();
 
         // An enormous, impossible charge: xTB rejects this outright rather
         // than silently proceeding, unlike the `--uhf` case.
@@ -2158,6 +2323,78 @@ H 0.0 0.0 0.74
     }
 
     #[test]
+    fn geometry_convergence_uses_geometry_markers_not_scf_or_exit_status() {
+        assert_eq!(
+            parse_geometry_convergence("*** GEOMETRY OPTIMIZATION CONVERGED AFTER 17 ITERATIONS ***"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_geometry_convergence("*** FAILED TO CONVERGE GEOMETRY OPTIMIZATION IN 1 ITERATIONS ***"),
+            Some(false)
+        );
+        assert_eq!(parse_geometry_convergence("convergence criteria satisfied after 8 iterations"), None);
+        assert_eq!(parse_geometry_convergence("normal termination of xtb"), None);
+        assert_eq!(
+            parse_geometry_convergence(
+                "GEOMETRY OPTIMIZATION CONVERGED\nFAILED TO CONVERGE GEOMETRY OPTIMIZATION"
+            ),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn direct_status_dispatch_includes_pyscf_and_orca() {
+        assert_eq!(
+            program_geometry_convergence(QcProgram::PySCF, "BEAVYR_GEOMETRY_CONVERGED 0\n"),
+            Some(false)
+        );
+        assert_eq!(
+            program_geometry_convergence(QcProgram::PySCF, "SCF converged\n"),
+            None
+        );
+        assert_eq!(
+            program_geometry_convergence(
+                QcProgram::Orca,
+                "THE OPTIMIZATION HAS CONVERGED\nORCA TERMINATED NORMALLY\n",
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            program_geometry_convergence(
+                QcProgram::Orca,
+                "OPTIMIZATION DID NOT CONVERGE\nORCA TERMINATED NORMALLY\n",
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            program_geometry_convergence(QcProgram::Orca, "ORCA TERMINATED NORMALLY\n"),
+            None
+        );
+        for program in [QcProgram::PySCF, QcProgram::Orca] {
+            assert!(explicit_geometry_status_required(program), "{program:?}");
+        }
+    }
+
+    #[test]
+    fn dreiding_convergence_is_read_from_its_summary() {
+        assert_eq!(parse_dreiding_convergence("converged             yes\n"), Some(true));
+        assert_eq!(parse_dreiding_convergence("converged             no\n"), Some(false));
+        assert_eq!(parse_dreiding_convergence("converged             perhaps\n"), None);
+        assert_eq!(parse_dreiding_convergence("no summary\n"), None);
+        for malformed in ["converged", "converged perhaps", "converged yes extra"] {
+            assert_eq!(
+                parse_dreiding_convergence(&format!("converged yes\n{malformed}\n")),
+                None,
+                "a malformed latest status hid behind an earlier success: {malformed}"
+            );
+        }
+        assert_eq!(
+            parse_dreiding_convergence("converged yes\nconverged no\n"),
+            Some(false)
+        );
+    }
+
+    #[test]
     fn create_xtb_run_dir_allocates_a_fresh_unique_directory() {
         let base = std::env::temp_dir().join(format!(
             "beavyr_xtb_run_dir_test_{}_{}",
@@ -2200,7 +2437,7 @@ H 0.0 0.0 0.74
         let cancel = AtomicBool::new(false);
         let child_slot = Mutex::new(None);
         let workdir = xtb_scratch_dir().join(format!("test_{}", std::process::id()));
-        let input_xyz = write_xyz_string(&atoms, &pos);
+        let input_xyz = write_xyz_string(&atoms, &pos).unwrap();
 
         let result = run_optimize_cancellable(
             QcProgram::Xtb,
@@ -2240,7 +2477,7 @@ H 0.0 0.0 0.74
             Vec3::new(1.2, 0.0, 1.65),
             Vec3::new(0.0, 0.0, -1.65),
         ];
-        let xyz = write_xyz_string(&atoms, &pos);
+        let xyz = write_xyz_string(&atoms, &pos).unwrap();
         let mut lines = xyz.lines();
 
         let count: usize = lines.next().unwrap().trim().parse().unwrap();

@@ -45,6 +45,25 @@ pub mod neighbors;
 
 use std::collections::HashSet;
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use anyhow::{bail, Result as AnyResult};
+
+static NEXT_TOPOLOGY_ID: AtomicU64 = AtomicU64::new(1);
+
+fn increment_topology_id(current: u64) -> Option<u64> {
+    current.checked_add(1)
+}
+
+fn next_topology_id() -> u64 {
+    // fetch_update leaves the counter unchanged when checked_add returns None. Exhaustion thus
+    // cannot wrap to zero and later reuse an earlier topology's cache identity.
+    let id = NEXT_TOPOLOGY_ID
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, increment_topology_id)
+        .unwrap_or_else(|_| panic!("DREIDING topology cache identity space exhausted"));
+    assert!(id != 0, "DREIDING topology cache identity space exhausted");
+    id
+}
 
 use crate::bond_order::{classify_valence, estimate_bond_order, total_bond_orders, ValenceVerdict};
 use crate::molecule::{atomic_mass_amu, atomic_number, Molecule};
@@ -154,6 +173,8 @@ impl Exclusions {
 pub enum BuildError {
     /// An element symbol Beavyr holds as text is not one the typer recognises.
     UnknownElement { index: usize, symbol: String },
+    /// A recognised element has no usable mass in Beavyr's table.
+    MissingMass { index: usize, symbol: String },
     /// Chemical perception or rule-based typing failed.
     Typing(String),
     /// The typer assigned a type the paper does not parameterise.
@@ -183,6 +204,11 @@ impl fmt::Display for BuildError {
             Self::UnknownElement { index, symbol } => write!(
                 f,
                 "atom {} is '{symbol}', which is not a recognised element",
+                index + 1
+            ),
+            Self::MissingMass { index, symbol } => write!(
+                f,
+                "atom {} ({symbol}) has no positive finite atomic mass in Beavyr's table",
                 index + 1
             ),
             Self::Typing(message) => write!(f, "could not perceive the chemistry: {message}"),
@@ -215,6 +241,21 @@ impl fmt::Display for BuildError {
 }
 
 impl std::error::Error for BuildError {}
+
+fn masses_for_atoms(atoms: &[String]) -> Result<Vec<f64>, BuildError> {
+    atoms
+        .iter()
+        .enumerate()
+        .map(|(index, symbol)| {
+            atomic_mass_amu(symbol)
+                .filter(|mass| mass.is_finite() && *mass > 0.0)
+                .ok_or_else(|| BuildError::MissingMass {
+                    index,
+                    symbol: symbol.clone(),
+                })
+        })
+        .collect()
+}
 
 /// Energy split by term, in kcal/mol.
 ///
@@ -256,7 +297,7 @@ impl Workspace {
 ///
 /// Built once by [`Self::build`]; positions then vary freely. Nothing in the hot path allocates or
 /// re-perceives chemistry, so a million dynamics steps re-run only [`Self::energy_and_forces`].
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct DreidingTopology {
     natoms: usize,
     masses_amu: Vec<f64>,
@@ -271,6 +312,31 @@ pub struct DreidingTopology {
     rotatable: Vec<RotatableBond>,
     ring_bonds: usize,
     open_shell: OpenShell,
+    /// Unique identity used to keep per-workspace neighbor caches topology-safe.
+    cache_id: u64,
+}
+
+impl Clone for DreidingTopology {
+    fn clone(&self) -> Self {
+        Self {
+            natoms: self.natoms,
+            masses_amu: self.masses_amu.clone(),
+            atom_types: self.atom_types.clone(),
+            bonds: self.bonds.clone(),
+            angles: self.angles.clone(),
+            torsions: self.torsions.clone(),
+            inversions: self.inversions.clone(),
+            vdw: self.vdw.clone(),
+            hbonds: self.hbonds.clone(),
+            exclusions: self.exclusions.clone(),
+            rotatable: self.rotatable.clone(),
+            ring_bonds: self.ring_bonds,
+            open_shell: self.open_shell.clone(),
+            // A clone can be changed independently inside this module; it must never inherit a
+            // workspace cache keyed to the source topology's exclusions.
+            cache_id: next_topology_id(),
+        }
+    }
 }
 
 /// What the structure suggests about unpaired electrons.
@@ -388,24 +454,148 @@ impl DreidingTopology {
 
     /// Writes `-dE/dx` (kcal/mol/Å) into `forces` and returns the energy (kcal/mol).
     ///
-    /// Takes `&self`, so N workers can share one topology.
+    /// Takes `&self`, so N workers can share one topology. Invalid geometries are rejected before
+    /// any term can turn a singular direction into a plausible-looking zero contribution. Buffers
+    /// returned alongside an error are not valid results.
     pub fn energy_and_forces(
         &self,
         pos: &[f64],
         work: &mut Workspace,
         forces: &mut [f64],
-    ) -> f64 {
-        let breakdown = self.accumulate(pos, work, forces);
+    ) -> AnyResult<f64> {
+        let breakdown = self.accumulate(pos, work, forces)?;
         for f in forces.iter_mut() {
             *f = -*f;
         }
-        breakdown.total()
+        Ok(breakdown.total())
     }
 
     /// Energy split by term, without keeping the gradient.
-    pub fn energy_breakdown(&self, pos: &[f64], work: &mut Workspace) -> EnergyBreakdown {
+    pub fn energy_breakdown(
+        &self,
+        pos: &[f64],
+        work: &mut Workspace,
+    ) -> AnyResult<EnergyBreakdown> {
         let mut scratch = vec![0.0; self.natoms * 3];
         self.accumulate(pos, work, &mut scratch)
+    }
+
+    fn validate_coordinate_array(&self, pos: &[f64], grad: &[f64]) -> AnyResult<()> {
+        if pos.len() != self.natoms * 3 || grad.len() != self.natoms * 3 {
+            bail!(
+                "DREIDING coordinate/gradient length mismatch: got {}/{}, expected {} for both",
+                pos.len(),
+                grad.len(),
+                self.natoms * 3
+            );
+        }
+        let mut lower = [f64::INFINITY; 3];
+        let mut upper = [f64::NEG_INFINITY; 3];
+        for (index, &value) in pos.iter().enumerate() {
+            if !value.is_finite() {
+                bail!("DREIDING coordinates must all be finite");
+            }
+            let axis = index % 3;
+            lower[axis] = lower[axis].min(value);
+            upper[axis] = upper[axis].max(value);
+        }
+        for axis in 0..3 {
+            if !(upper[axis] - lower[axis]).is_finite() {
+                bail!("DREIDING coordinate span is too large to evaluate safely");
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_pair(pos: &[f64], i: usize, j: usize) -> AnyResult<()> {
+        let dx = pos[3 * i] - pos[3 * j];
+        let dy = pos[3 * i + 1] - pos[3 * j + 1];
+        let dz = pos[3 * i + 2] - pos[3 * j + 2];
+        let distance_squared = dx * dx + dy * dy + dz * dz;
+        if !distance_squared.is_finite() {
+            bail!("DREIDING interatomic distance is not finite");
+        }
+        // 1e-6 Å: below this, a Cartesian direction is numerically meaningless.
+        if distance_squared <= 1.0e-12 {
+            bail!(
+                "DREIDING requires distinct atom positions: atoms {} and {} are coincident or too close ({:.3e} Å)",
+                i + 1,
+                j + 1,
+                distance_squared.sqrt()
+            );
+        }
+        Ok(())
+    }
+
+    fn validate_group(pos: &[f64], indices: &[usize]) -> AnyResult<()> {
+        for (offset, &i) in indices.iter().enumerate() {
+            for &j in &indices[offset + 1..] {
+                Self::validate_pair(pos, i, j)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_interaction_geometry(
+        &self,
+        pos: &[f64],
+        work: &mut Workspace,
+    ) -> AnyResult<()> {
+        // These groups include every bonded and angle-excluded pair, plus every other term's
+        // atoms. Work is proportional to the existing force terms, not N².
+        for bond in &self.bonds {
+            Self::validate_group(pos, &[bond.i, bond.j])?;
+        }
+        for angle in &self.angles {
+            Self::validate_group(pos, &[angle.i, angle.j, angle.k])?;
+        }
+        for torsion in &self.torsions {
+            Self::validate_group(
+                pos,
+                &[torsion.i, torsion.j, torsion.k, torsion.l],
+            )?;
+        }
+        for inversion in &self.inversions {
+            Self::validate_group(
+                pos,
+                &[inversion.i, inversion.j, inversion.k, inversion.l],
+            )?;
+        }
+        for hbond in &self.hbonds {
+            Self::validate_group(pos, &[hbond.donor, hbond.hydrogen, hbond.acceptor])?;
+        }
+
+        work.neighbors
+            .refresh(pos, self.cache_id, |i, j| self.exclusions.contains(i, j))
+            .map_err(anyhow::Error::msg)?;
+        for &(i, j) in work.neighbors.pairs() {
+            Self::validate_pair(pos, i as usize, j as usize)?;
+        }
+        // A stale list is safe here: absent non-excluded pairs were beyond CUTOFF+SKIN at the
+        // reference geometry. Moving each atom by at most SKIN/2 cannot make such a pair
+        // coincident without triggering a rebuild. Excluded pairs were checked above.
+        Ok(())
+    }
+
+    fn validate_result(breakdown: &EnergyBreakdown, grad: &[f64]) -> AnyResult<()> {
+        if [
+            breakdown.bond,
+            breakdown.angle,
+            breakdown.torsion,
+            breakdown.inversion,
+            breakdown.vdw,
+            breakdown.hbond,
+            breakdown.total(),
+        ]
+        .iter()
+        .any(|value| !value.is_finite())
+        {
+            bail!("DREIDING produced a non-finite energy");
+        }
+        if grad.iter().any(|value| !value.is_finite()) {
+            bail!("DREIDING produced a non-finite gradient");
+        }
+        Ok(())
     }
 
     /// Sums every term, leaving `dE/dx` (not forces) in `grad`.
@@ -414,7 +604,9 @@ impl DreidingTopology {
         pos: &[f64],
         work: &mut Workspace,
         grad: &mut [f64],
-    ) -> EnergyBreakdown {
+    ) -> AnyResult<EnergyBreakdown> {
+        self.validate_coordinate_array(pos, grad)?;
+        self.validate_interaction_geometry(pos, work)?;
         grad.iter_mut().for_each(|g| *g = 0.0);
         let mut e = EnergyBreakdown::default();
 
@@ -432,8 +624,8 @@ impl DreidingTopology {
                 terms::inversion(pos, grad, v.i, v.j, v.k, v.l, v.c, v.cos_psi0, v.planar);
         }
 
-        work.neighbors
-            .refresh(pos, |i, j| self.exclusions.contains(i, j));
+        // Validation refreshed this exact position and topology immediately above. Reusing that
+        // list avoids a second staleness scan and preserves the validated exclusion set.
         for &(i, j) in work.neighbors.pairs() {
             let (i, j) = (i as usize, j as usize);
             // Geometric-mean combination, per the paper.
@@ -453,7 +645,8 @@ impl DreidingTopology {
                 params::R_HB,
             );
         }
-        e
+        Self::validate_result(&e, grad)?;
+        Ok(e)
     }
 }
 
@@ -644,13 +837,7 @@ impl DreidingTopology {
             .iter()
             .map(|a| a.atom_type.clone())
             .collect();
-        // An unknown mass would only arise for an element the typer already rejected; 12.0 keeps
-        // dynamics finite rather than propagating a NaN if that ever changes.
-        let masses_amu = mol
-            .atoms
-            .iter()
-            .map(|s| atomic_mass_amu(s).unwrap_or(12.0))
-            .collect();
+        let masses_amu = masses_for_atoms(&mol.atoms)?;
 
         let adjacency = build_adjacency(natoms, &topology);
         let mut me = Self {
@@ -667,6 +854,7 @@ impl DreidingTopology {
             rotatable: Vec::new(),
             ring_bonds: 0,
             open_shell: OpenShell::default(),
+            cache_id: 0,
         };
         me.resolve_bonds(&topology);
         me.resolve_angles(&topology);
@@ -681,6 +869,7 @@ impl DreidingTopology {
             .filter(|b| bond_is_in_ring(&adjacency, b.atom_ids.0, b.atom_ids.1))
             .count();
         me.open_shell = detect_open_shell(mol);
+        me.cache_id = next_topology_id();
         Ok(me)
     }
 
@@ -1136,6 +1325,49 @@ mod tests {
             .collect()
     }
 
+    fn pair_only_topology(natoms: usize) -> DreidingTopology {
+        let mut topology = DreidingTopology::build(&molecule(ETHANE)).unwrap();
+        let vdw = topology.vdw[0];
+        topology.natoms = natoms;
+        topology.masses_amu = vec![12.0; natoms];
+        topology.atom_types = vec!["C_3".to_string(); natoms];
+        topology.vdw = vec![vdw; natoms];
+        topology.bonds.clear();
+        topology.angles.clear();
+        topology.torsions.clear();
+        topology.inversions.clear();
+        topology.hbonds.clear();
+        topology.exclusions = Exclusions::default();
+        topology.rotatable.clear();
+        topology.ring_bonds = 0;
+        topology.open_shell = OpenShell::default();
+        topology.cache_id = next_topology_id();
+        topology
+    }
+
+    fn pair_positions(natoms: usize, separation: f64) -> Vec<f64> {
+        let mut pos = vec![0.0; natoms * 3];
+        pos[3] = separation;
+        for i in 2..natoms {
+            pos[3 * i] = 100.0 + 20.0 * i as f64;
+        }
+        pos
+    }
+
+    fn evaluate_pair(
+        topology: &DreidingTopology,
+        natoms: usize,
+        separation: f64,
+        work: &mut Workspace,
+    ) -> (f64, Vec<f64>) {
+        let pos = pair_positions(natoms, separation);
+        let mut forces = vec![0.0; pos.len()];
+        let energy = topology
+            .energy_and_forces(&pos, work, &mut forces)
+            .unwrap();
+        (energy, forces)
+    }
+
     fn distance(pos: &[f64], i: usize, j: usize) -> f64 {
         let d: Vec<f64> = (0..3).map(|c| pos[3 * i + c] - pos[3 * j + c]).collect();
         d.iter().map(|x| x * x).sum::<f64>().sqrt()
@@ -1200,7 +1432,9 @@ mod tests {
             let mut work = Workspace::new();
 
             let mut forces = vec![0.0; pos.len()];
-            topology.energy_and_forces(&pos, &mut work, &mut forces);
+            topology
+                .energy_and_forces(&pos, &mut work, &mut forces)
+                .unwrap();
 
             const H: f64 = 1.0e-6;
             for c in 0..pos.len() {
@@ -1209,8 +1443,12 @@ mod tests {
                 plus[c] += H;
                 minus[c] -= H;
                 let mut scratch = vec![0.0; pos.len()];
-                let e_plus = topology.energy_and_forces(&plus, &mut work, &mut scratch);
-                let e_minus = topology.energy_and_forces(&minus, &mut work, &mut scratch);
+                let e_plus = topology
+                    .energy_and_forces(&plus, &mut work, &mut scratch)
+                    .unwrap();
+                let e_minus = topology
+                    .energy_and_forces(&minus, &mut work, &mut scratch)
+                    .unwrap();
                 // forces = -dE/dx
                 let numeric = -(e_plus - e_minus) / (2.0 * H);
                 let scale = forces[c].abs().max(numeric.abs()).max(1.0);
@@ -1221,6 +1459,250 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn missing_masses_are_errors_with_atom_context() {
+        let error = masses_for_atoms(&["H".to_string(), "Xx".to_string()]).unwrap_err();
+        assert!(matches!(
+            &error,
+            BuildError::MissingMass { index: 1, symbol } if symbol == "Xx"
+        ));
+        assert!(error.to_string().contains("Xx"));
+    }
+
+    #[test]
+    fn cloned_topologies_receive_independent_cache_identities() {
+        let topology = DreidingTopology::build(&molecule(WATER)).unwrap();
+        let cloned = topology.clone();
+        assert_ne!(topology.cache_id, 0);
+        assert_ne!(cloned.cache_id, 0);
+        assert_ne!(topology.cache_id, cloned.cache_id);
+        assert_eq!(increment_topology_id(u64::MAX), None);
+        assert_eq!(increment_topology_id(u64::MAX - 1), Some(u64::MAX));
+    }
+
+    #[test]
+    fn cloned_topologies_do_not_reuse_exclusion_cache() {
+        for natoms in [8, 66] {
+            let first = pair_only_topology(natoms);
+            let mut second = first.clone();
+            second.exclusions.insert(0, 1);
+            let mut work = Workspace::new();
+
+            let (energy, forces) = evaluate_pair(&first, natoms, 10.0, &mut work);
+            assert!(energy.abs() > 0.0 && forces.iter().any(|value| value.abs() > 0.0));
+            let (energy, forces) = evaluate_pair(&second, natoms, 10.1, &mut work);
+            assert_eq!(energy, 0.0, "clone reused the source exclusions for N={natoms}");
+            assert!(forces.iter().all(|value| *value == 0.0));
+            let (energy, _) = evaluate_pair(&first, natoms, 10.2, &mut work);
+            assert!(energy.abs() > 0.0, "source did not rebuild for N={natoms}");
+        }
+    }
+
+    #[test]
+    fn vdw_cutoff_is_enforced_for_fresh_and_reused_workspaces() {
+        for natoms in [8, 66] {
+            let topology = pair_only_topology(natoms);
+            let mut reused = Workspace::new();
+            for separation in [13.4, 12.9, 12.4, 11.9, 11.4, 11.0, 10.9] {
+                let (fresh_energy, fresh_forces) =
+                    evaluate_pair(&topology, natoms, separation, &mut Workspace::new());
+                let (reused_energy, reused_forces) =
+                    evaluate_pair(&topology, natoms, separation, &mut reused);
+                assert!(
+                    (fresh_energy - reused_energy).abs() < 1.0e-12,
+                    "N={natoms}, r={separation}: fresh {fresh_energy} versus reused {reused_energy}"
+                );
+                for (fresh, reused) in fresh_forces.iter().zip(&reused_forces) {
+                    assert!(
+                        (fresh - reused).abs() < 1.0e-12,
+                        "N={natoms}, r={separation}: force mismatch"
+                    );
+                }
+                if separation > 11.0 {
+                    assert_eq!(fresh_energy, 0.0, "N={natoms}, r={separation}");
+                    assert!(fresh_forces.iter().all(|value| *value == 0.0));
+                }
+            }
+            let (energy, forces) = evaluate_pair(&topology, natoms, 10.9, &mut Workspace::new());
+            assert!(energy.abs() > 0.0, "the cutoff test must retain an interacting control");
+            assert!(forces.iter().any(|value| value.abs() > 0.0));
+        }
+    }
+
+    #[test]
+    fn vdw_cutoff_boundary_is_an_explicit_hard_truncation() {
+        let topology = pair_only_topology(2);
+        let parameter = topology.vdw[0];
+        let separation = 10.9;
+        let s2 = parameter.r0 * parameter.r0 / (separation * separation);
+        let s6 = s2 * s2 * s2;
+        let expected = parameter.d0 * (s6 * s6 - 2.0 * s6);
+        let (energy, forces) =
+            evaluate_pair(&topology, 2, separation, &mut Workspace::new());
+        assert!((energy - expected).abs() < 1.0e-12, "{energy} versus {expected}");
+        assert!(forces.iter().any(|value| value.abs() > 0.0));
+
+        let cutoff = crate::forcefield::dreiding::neighbors::CUTOFF;
+        let epsilon = 1.0e-6;
+        let (inside_energy, inside_forces) =
+            evaluate_pair(&topology, 2, cutoff - epsilon, &mut Workspace::new());
+        let (at_energy, at_forces) =
+            evaluate_pair(&topology, 2, cutoff, &mut Workspace::new());
+        let (outside_energy, outside_forces) =
+            evaluate_pair(&topology, 2, cutoff + epsilon, &mut Workspace::new());
+        let s2 = parameter.r0 * parameter.r0 / (cutoff * cutoff);
+        let s6 = s2 * s2 * s2;
+        let expected_at_cutoff = parameter.d0 * (s6 * s6 - 2.0 * s6);
+        assert!((at_energy - expected_at_cutoff).abs() < 1.0e-12);
+        let tail_fraction = at_energy.abs() / parameter.d0;
+        assert!(
+            (tail_fraction - 0.003_958_18).abs() < 1.0e-7,
+            "carbon cutoff tail was {tail_fraction} of the well depth"
+        );
+        assert!(inside_energy.abs() > 0.0 && inside_forces.iter().any(|v| v.abs() > 0.0));
+        assert!(at_energy.abs() > 0.0 && at_forces.iter().any(|v| v.abs() > 0.0));
+        assert_eq!(outside_energy, 0.0);
+        assert!(outside_forces.iter().all(|value| *value == 0.0));
+        assert!(
+            (at_energy - outside_energy).abs() > 0.0,
+            "the documented hard truncation should be visible at the boundary"
+        );
+    }
+
+    #[test]
+    fn invalid_geometries_are_rejected_before_force_evaluation() {
+        let mol = molecule(WATER);
+        let topology = DreidingTopology::build(&mol).unwrap();
+        let original = flat(&mol);
+        let mut coincident = original.clone();
+        let origin = coincident[0..3].to_vec();
+        coincident[3..6].copy_from_slice(&origin);
+
+        let mut work = Workspace::new();
+        let mut forces = vec![42.0; coincident.len()];
+        let error = topology
+            .energy_and_forces(&coincident, &mut work, &mut forces)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("distinct atom positions"), "{error}");
+        assert!(forces.iter().all(|value| *value == 42.0));
+        assert!(topology
+            .energy_breakdown(&coincident, &mut work)
+            .is_err());
+        let error = relax_angstrom(&topology, &coincident, cleanup_options())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("distinct atom positions"), "{error}");
+
+        let mut nonfinite = original.clone();
+        nonfinite[0] = f64::NAN;
+        let error = topology
+            .energy_and_forces(&nonfinite, &mut work, &mut forces)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("finite"), "{error}");
+
+        let mut wrong_length = original.clone();
+        wrong_length.pop();
+        let error = topology
+            .energy_and_forces(&wrong_length, &mut work, &mut forces)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("length mismatch"), "{error}");
+
+        let mut short_forces = vec![42.0; forces.len() - 1];
+        let error = topology
+            .energy_and_forces(&original, &mut work, &mut short_forces)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("length mismatch"), "{error}");
+        assert!(short_forces.iter().all(|value| *value == 42.0));
+
+        // A rejected geometry must not poison a reused workspace or the next valid evaluation.
+        topology
+            .energy_and_forces(&original, &mut work, &mut forces)
+            .unwrap();
+    }
+
+    #[test]
+    fn excluded_and_nonbonded_coincidences_are_rejected() {
+        let water = molecule(WATER);
+        let water_topology = DreidingTopology::build(&water).unwrap();
+        let mut endpoints = flat(&water);
+        let first_hydrogen = endpoints[3..6].to_vec();
+        endpoints[6..9].copy_from_slice(&first_hydrogen);
+        let mut work = Workspace::new();
+        let mut forces = vec![0.0; endpoints.len()];
+        assert!(water_topology
+            .energy_and_forces(&endpoints, &mut work, &mut forces)
+            .is_err());
+        assert!(water_topology
+            .energy_breakdown(&endpoints, &mut work)
+            .is_err());
+
+        let ethane = molecule(ETHANE);
+        let mut ethane_topology = DreidingTopology::build(&ethane).unwrap();
+        // Isolate the neighbor-list route: this 1-4 pair is in no remaining interaction group.
+        ethane_topology.torsions.clear();
+        ethane_topology.inversions.clear();
+        let mut nonbonded = flat(&ethane);
+        let hydrogen = nonbonded[6..9].to_vec();
+        nonbonded[15..18].copy_from_slice(&hydrogen);
+        let mut forces = vec![0.0; nonbonded.len()];
+        let error = ethane_topology
+            .energy_and_forces(&nonbonded, &mut work, &mut forces)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("distinct atom positions"), "{error}");
+        assert!(ethane_topology
+            .energy_breakdown(&nonbonded, &mut work)
+            .is_err());
+    }
+
+    #[test]
+    fn cell_list_neighbor_path_rejects_cross_fragment_coincidence() {
+        let mut xyz = String::from("66\n\n");
+        for fragment in 0..22 {
+            let x = fragment as f32 * 20.0;
+            xyz.push_str(&format!(
+                "O {x:.3} 0.000 0.000\nH {:.3} 0.000 0.000\nH {:.3} 0.929 0.000\n",
+                x + 0.960,
+                x - 0.240
+            ));
+        }
+        let mol = molecule(&xyz);
+        assert_eq!(mol.atoms.len(), 66, "this must exercise the cell-list path");
+        let topology = DreidingTopology::build(&mol).unwrap();
+        let original = flat(&mol);
+        let mut work = Workspace::new();
+        let mut forces = vec![0.0; original.len()];
+        topology
+            .energy_and_forces(&original, &mut work, &mut forces)
+            .unwrap();
+
+        // Atoms 2 and 5 are hydrogens on different, initially distant fragments. Moving atom 5
+        // also forces a neighbor-list rebuild; no bonded/angle/torsion group contains this pair.
+        let mut coincident = original.clone();
+        let source = 3 * 1;
+        let target = 3 * 4;
+        let hydrogen = coincident[source..source + 3].to_vec();
+        coincident[target..target + 3].copy_from_slice(&hydrogen);
+        let error = topology
+            .energy_and_forces(&coincident, &mut work, &mut forces)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("distinct atom positions"), "{error}");
+        assert!(error.contains("atoms 2 and 5"), "{error}");
+
+        let mut extreme = original;
+        extreme[3 * 65] = 1.0e20;
+        let error = topology
+            .energy_and_forces(&extreme, &mut work, &mut forces)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("cell-list") && error.contains("limit"), "{error}");
     }
 
     /// Table I predicts these directly: Rₑ = R⁰_I + R⁰_J − 0.01, and θ⁰ from the central atom.

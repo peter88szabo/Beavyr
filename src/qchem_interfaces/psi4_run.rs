@@ -85,6 +85,46 @@ pub fn job_files(run_dir: &Path) -> JobFiles {
     }
 }
 
+/// Remove result files that a reused workdir must not donate to a new job.
+pub fn clear_previous_outputs(run_dir: &Path) -> Result<(), String> {
+    let files = job_files(run_dir);
+    for path in [
+        files.output,
+        files.trajectory,
+        files.geometry,
+        files.hessian,
+        files.gradient,
+        files.spectrum,
+        files.molden,
+    ] {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "Could not clear previous Psi4 output {}: {error}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Read native Psi4 output and both captured process streams in one log.
+pub fn captured_output(run_dir: &Path, stdout_path: &Path, stderr_path: &Path) -> String {
+    let native = std::fs::read_to_string(job_files(run_dir).output).unwrap_or_default();
+    let console = std::fs::read_to_string(stdout_path).unwrap_or_default();
+    let errors = std::fs::read_to_string(stderr_path).unwrap_or_default();
+    let mut combined = Vec::new();
+    for text in [native, console, errors] {
+        if !text.trim().is_empty() {
+            combined.push(text);
+        }
+    }
+    combined.join("\n")
+}
+
 /// The command for a prepared run.
 pub fn run_command(route: Route, binary: &Path, run_dir: &Path, nproc: u32) -> Command {
     match route {
@@ -304,7 +344,14 @@ def record(**kwargs):
     except Exception:
         pass
 
-energy = psi4.optimize(METHOD, opt_coordinates="both")
+geometry_converged = False
+try:
+    energy = psi4.optimize(METHOD, opt_coordinates="both")
+    geometry_converged = True
+finally:
+    # The caller captures this stream on both the executable and Python routes.
+    # Process exit status and SCF convergence are not geometry status.
+    print("BEAVYR_GEOMETRY_CONVERGED %d" % geometry_converged)
 record()
 
 with open("trajectory.xyz", "w") as handle:
@@ -321,6 +368,8 @@ write_xyz("final.xyz", mol, "Psi4 optimized geometry")
             if job == JobType::OptimizeThenFrequencies {
                 text.push_str(
                     r#"
+if not geometry_converged:
+    raise RuntimeError("Psi4 geometry optimization did not converge; Hessian skipped")
 hess, wfn = psi4.hessian(METHOD, return_wfn=True)
 H = hess.to_array()
 with open("hessian.txt", "w") as handle:
@@ -379,6 +428,7 @@ except NameError:
         r#"
 psi4.core.print_out("BEAVYR_ENERGY %.12f\n" % energy)
 print("energy %.12f" % energy)
+print("BEAVYR_PSI4_COMPLETED")
 "#,
     );
 
@@ -435,6 +485,78 @@ pub fn parse_energy(text: &str) -> Option<f64> {
         })
         .next_back()
         .and_then(|rest| rest.trim().parse().ok())
+        .filter(|energy: &f64| energy.is_finite())
+}
+
+/// Explicit geometry-optimization status, independent of SCF and exit status.
+///
+/// Generated jobs print a Beavyr sentinel on both routes. Hand-written jobs
+/// remain unchanged, so Psi4 1.11's own completion/failure messages are also
+/// accepted. A malformed latest sentinel is authoritative and returns `None`;
+/// it cannot fall back to an earlier success or a native banner.
+pub fn parse_geometry_convergence(text: &str) -> Option<bool> {
+    const KEY: &str = "BEAVYR_GEOMETRY_CONVERGED";
+    if let Some(line) = text.lines().rev().find(|line| {
+        line.trim_start().strip_prefix(KEY).is_some()
+    }) {
+        let rest = line.trim_start().strip_prefix(KEY)?;
+        let status = rest.strip_prefix(' ')?.trim();
+        return match status {
+            "1" => Some(true),
+            "0" => Some(false),
+            _ => None,
+        };
+    }
+
+    // Verified against Psi4 1.11: OptKing prints the success message to the
+    // process stream, while an iteration-limited optimization raises
+    // OptimizationConvergenceError with the failure wording below.
+    let upper = text.to_ascii_uppercase();
+    let success = upper.rfind("OPTIMIZATION COMPLETE!");
+    let failure = [
+        "COULD NOT CONVERGE GEOMETRY OPTIMIZATION",
+        "FAILED TO CONVERGE GEOMETRY OPTIMIZATION",
+    ]
+    .iter()
+    .filter_map(|marker| upper.rfind(marker))
+    .max();
+    match (success, failure) {
+        (Some(success), Some(failure)) => Some(success > failure),
+        (Some(_), None) => Some(true),
+        (None, Some(_)) => Some(false),
+        (None, None) => None,
+    }
+}
+
+/// Validate process and native-output completion independently of any Hessian
+/// or trajectory file that happens to be present.
+pub fn check_output(route: Route, text: &str, exit_ok: bool) -> Result<(), String> {
+    for marker in [
+        "Psi4 encountered an error",
+        "Traceback (most recent call last)",
+        "PsiException:",
+    ] {
+        if text.contains(marker) {
+            return Err(format!("Psi4 reported an error: {marker}"));
+        }
+    }
+    if !exit_ok {
+        return Err("Psi4 failed with a nonzero exit status.".into());
+    }
+    let completed = text
+        .lines()
+        .any(|line| line.trim() == "BEAVYR_PSI4_COMPLETED")
+        || match route {
+            Route::Executable => text.contains("Psi4 exiting successfully"),
+            Route::Python => text.contains("tstop() called"),
+        };
+    if !completed {
+        return Err(
+            "Psi4 returned no valid completion marker; its output files cannot be trusted as a finished result."
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 /// The last thing said before giving up, for a message worth reading.
@@ -723,6 +845,87 @@ mod tests {
             &water(),
         );
         assert!(text.contains("composite defines its own basis"), "{text}");
+    }
+
+    #[test]
+    fn geometry_convergence_is_explicit_and_latest_status_wins() {
+        for (marker, expected) in [("1", Some(true)), ("0", Some(false)), ("bad", None)] {
+            assert_eq!(
+                parse_geometry_convergence(&format!(
+                    "BEAVYR_GEOMETRY_CONVERGED {marker}\nSCF converged\n"
+                )),
+                expected
+            );
+        }
+        assert_eq!(parse_geometry_convergence("SCF converged\n"), None);
+        assert_eq!(
+            parse_geometry_convergence("Optimizer: Optimization complete!\n"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_geometry_convergence(
+                "Could not converge geometry optimization in 1 iterations.\n"
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            parse_geometry_convergence(
+                "BEAVYR_GEOMETRY_CONVERGED 1\nBEAVYR_GEOMETRY_CONVERGED 0\n"
+            ),
+            Some(false)
+        );
+        for malformed in [
+            "BEAVYR_GEOMETRY_CONVERGED",
+            "BEAVYR_GEOMETRY_CONVERGED perhaps",
+            "BEAVYR_GEOMETRY_CONVERGED 1 extra",
+        ] {
+            assert_eq!(
+                parse_geometry_convergence(&format!(
+                    "BEAVYR_GEOMETRY_CONVERGED 1\n{malformed}\nOptimization complete!\n"
+                )),
+                None,
+                "malformed latest sentinel fell back to earlier success: {malformed}"
+            );
+        }
+    }
+
+    #[test]
+    fn combined_jobs_print_status_and_gate_the_hessian() {
+        let text = build(JobType::OptimizeThenFrequencies, QcMethod::Dft, 1);
+        assert!(text.contains("BEAVYR_GEOMETRY_CONVERGED %d"), "{text}");
+        assert!(text.contains("if not geometry_converged:"), "{text}");
+        assert!(
+            text.contains("Hessian skipped"),
+            "the generated script must explicitly refuse a Hessian after nonconvergence"
+        );
+        assert!(text.contains("BEAVYR_PSI4_COMPLETED"), "{text}");
+    }
+
+    #[test]
+    fn output_completion_is_route_aware_and_rejects_zero_exit_errors() {
+        let executable = "*** Psi4 exiting successfully. Buy a developer a beer!\n";
+        assert!(check_output(Route::Executable, executable, true).is_ok());
+        assert!(check_output(Route::Executable, executable, false).is_err());
+        assert!(check_output(Route::Python, executable, true).is_err());
+        let python = "*** tstop() called on HPlaptop\n";
+        assert!(check_output(Route::Python, python, true).is_ok());
+        assert!(check_output(Route::Executable, python, true).is_err());
+        for route in [Route::Executable, Route::Python] {
+            assert!(check_output(route, "BEAVYR_PSI4_COMPLETED\n", true).is_ok());
+            assert!(check_output(route, "energy -1.0\n", true).is_err());
+            assert!(
+                check_output(route, "print(\"BEAVYR_PSI4_COMPLETED\")\n", true).is_err(),
+                "an input echo is not evidence that the script reached its final line"
+            );
+            assert!(
+                check_output(
+                    route,
+                    "Traceback (most recent call last)\nBEAVYR_PSI4_COMPLETED\n",
+                    true,
+                )
+                .is_err()
+            );
+        }
     }
 
     /// Resources reach the run.

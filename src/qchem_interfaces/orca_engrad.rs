@@ -72,26 +72,43 @@ impl OrcaGradient {
         self.gradient_bohr.iter().map(|g| g * g).sum::<f64>().sqrt()
     }
 
-    /// Checks this gradient belongs to the geometry the Hessian was computed
-    /// at, by element and by position.
+    /// Checks this gradient belongs to the reference geometry, by element and
+    /// by position. The reference can be a Hessian frame or a submitted input.
     pub fn check_matches(&self, atoms: &[String], coords_bohr: &[f64]) -> Result<(), String> {
         if self.atoms.len() != atoms.len() {
             return Err(format!(
-                "The gradient file has {} atoms but the Hessian has {}.",
+                "The gradient file has {} atoms but the reference geometry has {}.",
                 self.atoms.len(),
                 atoms.len()
             ));
         }
+        if atoms.is_empty() {
+            return Err("Cannot compare an empty gradient geometry.".to_string());
+        }
+        let coordinate_count = atoms
+            .len()
+            .checked_mul(3)
+            .ok_or_else(|| "The geometry is too large to compare.".to_string())?;
+        if self.coords_bohr.len() != coordinate_count || coords_bohr.len() != coordinate_count {
+            return Err("The two files disagree about the number of coordinates.".to_string());
+        }
+        if self.gradient_bohr.len() != coordinate_count {
+            return Err("The gradient has an invalid coordinate count.".to_string());
+        }
+        if !self.energy_hartree.is_finite()
+            || self.gradient_bohr.iter().any(|value| !value.is_finite())
+            || self.coords_bohr.iter().any(|value| !value.is_finite())
+            || coords_bohr.iter().any(|value| !value.is_finite())
+        {
+            return Err("Cannot compare a gradient or geometry containing non-finite values.".to_string());
+        }
         for (i, (mine, theirs)) in self.atoms.iter().zip(atoms).enumerate() {
             if !mine.eq_ignore_ascii_case(theirs) {
                 return Err(format!(
-                    "Atom {} is {theirs} in the Hessian but {mine} in the gradient file.",
+                    "Atom {} is {theirs} in the reference geometry but {mine} in the gradient file.",
                     i + 1
                 ));
             }
-        }
-        if self.coords_bohr.len() != coords_bohr.len() {
-            return Err("The two files disagree about the number of coordinates.".to_string());
         }
         let mut worst = 0.0_f64;
         let mut worst_atom = 0usize;
@@ -102,6 +119,9 @@ impl OrcaGradient {
                     d * d
                 })
                 .sum();
+            if !d2.is_finite() {
+                return Err("The geometry comparison produced a non-finite distance.".to_string());
+            }
             let d = d2.sqrt();
             if d > worst {
                 worst = d;
@@ -166,6 +186,9 @@ pub fn parse_orca_engrad(text: &str) -> Result<OrcaGradient, String> {
     if natoms == 0 {
         return Err("The gradient file reports zero atoms.".to_string());
     }
+    let coordinate_count = natoms
+        .checked_mul(3)
+        .ok_or_else(|| "The gradient atom count is too large.".to_string())?;
 
     let energy_at = value_start(&lines, "total energy")
         .ok_or_else(|| "No total-energy section in the .engrad file.".to_string())?;
@@ -174,10 +197,13 @@ pub fn parse_orca_engrad(text: &str) -> Result<OrcaGradient, String> {
         .and_then(|l| l.trim().split_whitespace().next())
         .and_then(|t| t.parse().ok())
         .ok_or_else(|| "Could not read the total energy.".to_string())?;
+    if !energy_hartree.is_finite() {
+        return Err("The .engrad total energy is not finite.".to_string());
+    }
 
     let grad_at = value_start(&lines, "current gradient")
         .ok_or_else(|| "No gradient section in the .engrad file.".to_string())?;
-    let mut gradient_bohr = Vec::with_capacity(3 * natoms);
+    let mut gradient_bohr = Vec::with_capacity(coordinate_count);
     for line in numbers_after(&lines, grad_at) {
         for token in line.split_whitespace() {
             gradient_bohr.push(
@@ -187,12 +213,15 @@ pub fn parse_orca_engrad(text: &str) -> Result<OrcaGradient, String> {
             );
         }
     }
-    if gradient_bohr.len() != 3 * natoms {
+    if gradient_bohr.len() != coordinate_count {
         return Err(format!(
             "The gradient has {} values; expected {} for {natoms} atoms.",
             gradient_bohr.len(),
-            3 * natoms
+            coordinate_count
         ));
+    }
+    if gradient_bohr.iter().any(|value| !value.is_finite()) {
+        return Err("The .engrad gradient contains a non-finite value.".to_string());
     }
 
     // The geometry block is optional in principle; without it the pair cannot
@@ -202,8 +231,8 @@ pub fn parse_orca_engrad(text: &str) -> Result<OrcaGradient, String> {
             .to_string()
     })?;
     let mut atoms = Vec::with_capacity(natoms);
-    let mut coords_bohr = Vec::with_capacity(3 * natoms);
-    for line in numbers_after(&lines, geom_at).into_iter().take(natoms) {
+    let mut coords_bohr = Vec::with_capacity(coordinate_count);
+    for line in numbers_after(&lines, geom_at) {
         let f: Vec<&str> = line.split_whitespace().collect();
         if f.len() < 4 {
             return Err(format!("Malformed geometry line in the .engrad file: {line:?}"));
@@ -217,10 +246,13 @@ pub fn parse_orca_engrad(text: &str) -> Result<OrcaGradient, String> {
                 .to_string(),
         );
         for k in 1..4 {
-            coords_bohr.push(
-                f[k].parse::<f64>()
-                    .map_err(|_| format!("Could not parse the coordinate {:?}.", f[k]))?,
-            );
+            let value = f[k]
+                .parse::<f64>()
+                .map_err(|_| format!("Could not parse the coordinate {:?}.", f[k]))?;
+            if !value.is_finite() {
+                return Err("The .engrad geometry contains a non-finite coordinate.".to_string());
+            }
+            coords_bohr.push(value);
         }
     }
     if atoms.len() != natoms {
@@ -228,6 +260,9 @@ pub fn parse_orca_engrad(text: &str) -> Result<OrcaGradient, String> {
             "The geometry lists {} atoms; expected {natoms}.",
             atoms.len()
         ));
+    }
+    if coords_bohr.len() != coordinate_count {
+        return Err("The .engrad geometry has an invalid coordinate count.".to_string());
     }
 
     Ok(OrcaGradient {
@@ -355,5 +390,51 @@ mod tests {
                     #\n# The current gradient in Eh/bohr\n#\n 0.1\n 0.2\n 0.3\n";
         let err = parse_orca_engrad(text).expect_err("no geometry");
         assert!(err.contains("cannot be checked"), "{err}");
+    }
+
+    fn one_atom(energy: &str, gradient: &str, geometry: &str) -> String {
+        format!(
+            "#\n# Number of atoms\n#\n1\n#\n# The current total energy in Eh\n#\n{energy}\n#\n# The current gradient in Eh/bohr\n#\n{gradient}\n#\n# The atomic numbers and current coordinates in Bohr\n#\n{geometry}\n"
+        )
+    }
+
+    #[test]
+    fn nonfinite_engrad_fields_and_extra_geometry_rows_are_rejected() {
+        let valid = one_atom("-1.0", "0.0\n0.0\n0.0", "1 0.0 0.0 0.0");
+        assert!(parse_orca_engrad(&valid).is_ok());
+        for (energy, gradient, geometry, expected) in [
+            ("NaN", "0.0\n0.0\n0.0", "1 0.0 0.0 0.0", "energy"),
+            ("-inf", "0.0\n0.0\n0.0", "1 0.0 0.0 0.0", "energy"),
+            ("-1.0", "NaN\n0.0\n0.0", "1 0.0 0.0 0.0", "gradient"),
+            ("-1.0", "0.0\ninf\n0.0", "1 0.0 0.0 0.0", "gradient"),
+            ("-1.0", "0.0\n0.0\n0.0", "1 NaN 0.0 0.0", "geometry"),
+            ("-1.0", "0.0\n0.0\n0.0", "1 0.0 -inf 0.0", "geometry"),
+        ] {
+            let error = parse_orca_engrad(&one_atom(energy, gradient, geometry))
+                .unwrap_err();
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+        let extra = format!("{valid}1 1.0 0.0 0.0\n");
+        assert!(parse_orca_engrad(&extra).is_err());
+    }
+
+    #[test]
+    fn geometry_comparison_rejects_nonfinite_and_malformed_slices() {
+        let gradient = parse_orca_engrad(&one_atom(
+            "-1.0",
+            "0.0\n0.0\n0.0",
+            "1 0.0 0.0 0.0",
+        ))
+        .unwrap();
+        let atoms = vec!["H".to_string()];
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut coordinates = vec![0.0; 3];
+            coordinates[0] = bad;
+            assert!(gradient.check_matches(&atoms, &coordinates).is_err());
+            let mut own = gradient.clone();
+            own.coords_bohr[0] = bad;
+            assert!(own.check_matches(&atoms, &[0.0; 3]).is_err());
+        }
+        assert!(gradient.check_matches(&atoms, &[0.0; 2]).is_err());
     }
 }

@@ -9,6 +9,51 @@ const REMOVAL_ID: &str = "calculation_dummy_removal";
 #[path = "calculation_geometry_tests.rs"]
 mod tests;
 
+/// Canonical element spelling for every external calculation boundary.
+///
+/// XYZ readers and the builder accept case variants for display, but an engine
+/// input and its later gradient/Hessian geometry check must use one spelling.
+/// Metadata-like or unknown labels are rejected rather than passed to an engine.
+pub(crate) fn canonical_element_symbol(symbol: &str) -> Result<String, String> {
+    let trimmed = symbol.trim();
+    crate::molecule::ELEMENT_SYMBOLS
+        .iter()
+        .find(|candidate| candidate.eq_ignore_ascii_case(trimmed))
+        .map(|candidate| (*candidate).to_string())
+        .ok_or_else(|| {
+            format!(
+                "Unknown element symbol '{symbol}'. Use a chemical element symbol, not a comment, label, or dummy atom."
+            )
+        })
+}
+
+/// Require real, aligned atoms at low-level backends that also use `atoms.len()` for output.
+///
+/// Filtering here would make the input and gradient atom counts disagree, so these entry points
+/// reject dummies instead. Panel-level preparation may still filter them deliberately earlier.
+pub(crate) fn ensure_real_atoms(atoms: &[String]) -> Result<(), String> {
+    if atoms.is_empty() {
+        return Err("There are no real atoms to calculate.".into());
+    }
+    for (index, symbol) in atoms.iter().enumerate() {
+        if is_dummy(symbol) {
+            return Err(format!(
+                "Dummy atom '{symbol}' at position {} must be removed before this calculation.",
+                index + 1
+            ));
+        }
+        canonical_element_symbol(symbol)
+            .map_err(|error| format!("Atom {} has {error}", index + 1))?;
+    }
+    Ok(())
+}
+
+/// Validated real atoms with canonical element symbols.
+pub(crate) fn canonical_real_atoms(atoms: &[String]) -> Result<Vec<String>, String> {
+    ensure_real_atoms(atoms)?;
+    atoms.iter().map(|symbol| canonical_element_symbol(symbol)).collect()
+}
+
 /// Keep backend atom counts and coordinate arrays in agreement for every job type.
 pub(crate) fn real_coordinates(
     atoms: &[String],
@@ -19,9 +64,12 @@ pub(crate) fn real_coordinates(
     }
     let mut real_atoms = Vec::new();
     let mut real_positions = Vec::new();
-    for (symbol, xyz) in atoms.iter().zip(positions.chunks_exact(3)) {
+    for (index, (symbol, xyz)) in atoms.iter().zip(positions.chunks_exact(3)).enumerate() {
         if !is_dummy(symbol) {
-            real_atoms.push(symbol.clone());
+            real_atoms.push(
+                canonical_element_symbol(symbol)
+                    .map_err(|error| format!("Atom {} has {error}", index + 1))?,
+            );
             real_positions.extend_from_slice(xyz);
         }
     }
@@ -31,6 +79,38 @@ pub(crate) fn real_coordinates(
         );
     }
     Ok((real_atoms, real_positions))
+}
+
+/// Strict, single-frame geometry for external calculation entry points.
+///
+/// The returned coordinates are flattened in atom order and remain `f64`;
+/// no display-oriented `Vec3/f32` round trip is involved.
+pub(crate) fn real_xyz_input(input_xyz: &str) -> Result<(Vec<String>, Vec<f64>), String> {
+    let (atoms, coordinates) = crate::molecule::parse_xyz_angstrom_strict(input_xyz)?;
+    let atoms = canonical_real_atoms(&atoms)?;
+    let positions = coordinates.into_iter().flatten().collect::<Vec<_>>();
+    if positions.len() != atoms.len() * 3 || positions.iter().any(|value| !value.is_finite()) {
+        return Err("The geometry must have three finite coordinates for each atom.".into());
+    }
+    Ok((atoms, positions))
+}
+
+/// Validate both sides of a backend handoff before any scratch file is written.
+/// The atom slice and XYZ text must describe the same real atoms in the same order.
+pub(crate) fn real_xyz_input_with_atoms(
+    input_xyz: &str,
+    expected_atoms: &[String],
+) -> Result<(Vec<String>, Vec<f64>), String> {
+    let expected_atoms = canonical_real_atoms(expected_atoms)?;
+    let (atoms, positions) = real_xyz_input(input_xyz)?;
+    if atoms != expected_atoms {
+        return Err(format!(
+            "Atom/input mismatch: the XYZ frame and atom slice describe different geometries ({} versus {} atoms).",
+            atoms.len(),
+            expected_atoms.len()
+        ));
+    }
+    Ok((atoms, positions))
 }
 
 #[derive(Clone)]

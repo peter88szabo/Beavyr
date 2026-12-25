@@ -5,7 +5,7 @@
 //! interface and fixes bohr, Hartree and Hartree/bohr. All conversion happens here, at the
 //! boundary, so neither side has to know about the other's convention.
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use std::sync::atomic::AtomicBool;
 
 #[path = "cancellation.rs"]
@@ -50,28 +50,44 @@ impl<'a> DreidingObjective<'a> {
     }
 
     /// Energy in kcal/mol and `dE/dx` in kcal/mol/Å, from coordinates in bohr.
-    fn evaluate(&mut self, x_bohr: &[f64]) -> f64 {
+    fn evaluate(&mut self, x_bohr: &[f64]) -> Result<f64> {
+        if x_bohr.len() != self.angstrom.len() {
+            bail!(
+                "DREIDING coordinate length mismatch: got {}, expected {}",
+                x_bohr.len(),
+                self.angstrom.len()
+            );
+        }
         for (a, b) in self.angstrom.iter_mut().zip(x_bohr) {
             *a = b * BOHR_TO_ANGSTROM;
         }
         // `energy_and_forces` returns forces; the optimizer wants the gradient.
-        let energy =
-            self.topology
-                .energy_and_forces(&self.angstrom, &mut self.work, &mut self.scratch);
+        let energy = self.topology.energy_and_forces(
+            &self.angstrom,
+            &mut self.work,
+            &mut self.scratch,
+        )?;
         for g in self.scratch.iter_mut() {
             *g = -*g;
         }
-        energy
+        Ok(energy)
     }
 }
 
 impl Objective for DreidingObjective<'_> {
     fn energy(&mut self, x: &[f64]) -> Result<f64> {
-        Ok(self.evaluate(x) / HARTREE_TO_KCAL)
+        Ok(self.evaluate(x)? / HARTREE_TO_KCAL)
     }
 
     fn gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<()> {
-        self.evaluate(x);
+        if grad.len() != self.scratch.len() {
+            bail!(
+                "DREIDING gradient length mismatch: got {}, expected {}",
+                grad.len(),
+                self.scratch.len()
+            );
+        }
+        self.evaluate(x)?;
         // dE[Ha]/dx[bohr] = dE[kcal]/dx[Å] × (Å/bohr) / (kcal/Ha)
         let factor = BOHR_TO_ANGSTROM / HARTREE_TO_KCAL;
         for (g, s) in grad.iter_mut().zip(&self.scratch) {
@@ -81,7 +97,14 @@ impl Objective for DreidingObjective<'_> {
     }
 
     fn energy_gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<f64> {
-        let energy = self.evaluate(x);
+        if grad.len() != self.scratch.len() {
+            bail!(
+                "DREIDING gradient length mismatch: got {}, expected {}",
+                grad.len(),
+                self.scratch.len()
+            );
+        }
+        let energy = self.evaluate(x)?;
         let factor = BOHR_TO_ANGSTROM / HARTREE_TO_KCAL;
         for (g, s) in grad.iter_mut().zip(&self.scratch) {
             *g = s * factor;
@@ -164,7 +187,7 @@ pub(crate) fn relax_angstrom_cancellable(
         * gradient_factor;
 
     let mut work = Workspace::new();
-    let breakdown = topology.energy_breakdown(&relaxed, &mut work);
+    let breakdown = topology.energy_breakdown(&relaxed, &mut work)?;
     check_cancelled(cancel)?;
 
     let relaxation = Relaxation {
@@ -187,4 +210,47 @@ pub(crate) fn relax_angstrom_cancellable(
             .collect(),
     };
     Ok((relaxed, relaxation))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::molecule::Molecule;
+
+    fn water_objective() -> (Molecule, DreidingTopology, Vec<f64>) {
+        let mut molecule = Molecule::from_xyz(
+            "3\n\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.929 0.0\n",
+        );
+        molecule.recompute_bonds(1.2, 2.5);
+        let topology = DreidingTopology::build(&molecule).unwrap();
+        let coordinates: Vec<f64> = molecule
+            .pos
+            .iter()
+            .flat_map(|position| position.to_array().map(f64::from))
+            .map(|value| value / BOHR_TO_ANGSTROM)
+            .collect();
+        (molecule, topology, coordinates)
+    }
+
+    #[test]
+    fn invalid_coordinate_and_gradient_lengths_are_errors() {
+        let (_molecule, topology, coordinates) = water_objective();
+        let mut objective = DreidingObjective::new(&topology);
+        let error = objective.energy(&coordinates[..coordinates.len() - 1])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("length mismatch"), "{error}");
+
+        let mut short_gradient = [42.0; 2];
+        let error = objective
+            .gradient(&coordinates, &mut short_gradient)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("length mismatch"), "{error}");
+        assert_eq!(short_gradient, [42.0; 2]);
+
+        let mut gradient = vec![42.0; coordinates.len()];
+        objective.gradient(&coordinates, &mut gradient).unwrap();
+        assert!(gradient.iter().all(|value| value.is_finite()));
+    }
 }

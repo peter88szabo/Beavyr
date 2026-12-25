@@ -74,7 +74,7 @@ pub(super) fn run_with_options(
             .chunks_exact(3)
             .map(|p| bevy::prelude::Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32))
             .collect::<Vec<_>>(),
-    );
+    )?;
 
     let mut trajectory_text = None;
     let mut final_energy = None;
@@ -128,8 +128,13 @@ pub(super) fn run_with_options(
         trajectory_text = Some(output.trajectory_text);
     }
 
+    // A combined job must not acquire a Hessian at an unconverged geometry.
+    let hessian_allowed = job != JobType::OptimizeThenFrequencies || converged == Some(true);
+    if job == JobType::OptimizeThenFrequencies && !hessian_allowed {
+        log.push_str("\nFrequencies were skipped because optimization did not converge.");
+    }
     // The Hessian, at whichever geometry we ended up with.
-    let hessian_path = if job.produces_frequencies() || job == JobType::Hessian {
+    let hessian_path = if (job.produces_frequencies() || job == JobType::Hessian) && hessian_allowed {
         crate::qchem_panel::calculation_record::append(workdir, "Calculating DREIDING Hessian…");
         let geometry = trajectory_text
             .as_deref()

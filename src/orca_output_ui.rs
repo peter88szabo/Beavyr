@@ -96,8 +96,16 @@ impl Panel {
         } else if natoms > 0 {
             let previous = targets.history.before(targets.mol, targets.trajectory);
             match xtb_freq::load_orca_modes(&mut output, path, targets.frequencies, targets.task) {
-                Ok(loaded) => loaded_modes = loaded,
-                Err(message) => notes.push(message),
+                Ok(loaded) => {
+                    loaded_modes = loaded;
+                    if !loaded {
+                        targets.layout.open[Tab::Vibrations.index()] = false;
+                    }
+                }
+                Err(message) => {
+                    notes.push(message);
+                    targets.layout.open[Tab::Vibrations.index()] = false;
+                }
             }
             let geometry = output.geometry.as_ref().unwrap();
             targets.trajectory.clear_for_structure();
@@ -665,6 +673,7 @@ mod tests {
                 assert!(!summary.contains("imaginary"));
                 assert!(report.loaded_spectrum && !report.loaded_modes);
                 assert!(task.result.is_none());
+                assert!(!layout.open[Tab::Vibrations.index()]);
                 assert!(layout.open[Tab::UvVis.index()]);
                 assert!(!uvvis.result.as_ref().unwrap().states.is_empty());
             }

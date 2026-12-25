@@ -91,24 +91,79 @@ impl Axis {
 /// Mass-weighted rather than geometric, so a heavy atom is not shifted about by a crowd of
 /// hydrogens -- and so the axes below are the physical principal axes, the ones a rotational
 /// spectrum would refer to.
-fn centre_of_mass(atoms: &[String], pos: &[Vec3]) -> Vec3 {
+fn ensure_same_length(atoms: &[String], pos: &[Vec3]) -> Result<(), String> {
+    if atoms.len() != pos.len() {
+        return Err(format!(
+            "Orientation input length mismatch: {} atoms but {} positions",
+            atoms.len(),
+            pos.len()
+        ));
+    }
+    Ok(())
+}
+
+fn validated_mass(symbol: &str, p: &Vec3, index: usize) -> Result<f64, String> {
+    if !p.is_finite() {
+        return Err(format!(
+            "Atom {} ('{}') has non-finite coordinates",
+            index + 1,
+            symbol
+        ));
+    }
+    let mass = atomic_mass_amu(symbol).ok_or_else(|| {
+        format!(
+            "Unknown atomic mass for atom {} ('{}'); orientation requires known elements",
+            index + 1,
+            symbol
+        )
+    })?;
+    if !mass.is_finite() || mass <= 0.0 {
+        return Err(format!(
+            "Atom {} ('{}') has an invalid atomic mass",
+            index + 1,
+            symbol
+        ));
+    }
+    Ok(mass)
+}
+
+fn finite_positions(positions: Vec<Vec3>) -> Result<Vec<Vec3>, String> {
+    if let Some(index) = positions.iter().position(|p| !p.is_finite()) {
+        return Err(format!(
+            "Orientation produced non-finite coordinates at atom {}",
+            index + 1
+        ));
+    }
+    Ok(positions)
+}
+
+fn centre_of_mass(atoms: &[String], pos: &[Vec3]) -> Result<Vec3, String> {
+    ensure_same_length(atoms, pos)?;
+    if atoms.is_empty() {
+        return Ok(Vec3::ZERO);
+    }
+
     let mut total = 0.0_f64;
     let mut weighted = [0.0_f64; 3];
-    for (symbol, p) in atoms.iter().zip(pos) {
-        let mass = atomic_mass_amu(symbol).unwrap_or(12.0);
+    for (index, (symbol, p)) in atoms.iter().zip(pos).enumerate() {
+        let mass = validated_mass(symbol, p, index)?;
         total += mass;
         weighted[0] += mass * p.x as f64;
         weighted[1] += mass * p.y as f64;
         weighted[2] += mass * p.z as f64;
     }
-    if total <= 0.0 {
-        return Vec3::ZERO;
+    if !total.is_finite() || total <= 0.0 {
+        return Err("The total atomic mass is not positive and finite".to_string());
     }
-    Vec3::new(
+    let centre = Vec3::new(
         (weighted[0] / total) as f32,
         (weighted[1] / total) as f32,
         (weighted[2] / total) as f32,
-    )
+    );
+    if !centre.is_finite() {
+        return Err("The centre of mass is not finite".to_string());
+    }
+    Ok(centre)
 }
 
 /// Principal axes, as columns, ordered by increasing moment of inertia.
@@ -117,10 +172,19 @@ fn centre_of_mass(atoms: &[String], pos: &[Vec3]) -> Vec3 {
 /// to it -- and the largest to the axis it is flattest against. So for a planar molecule the
 /// largest-moment axis is the plane normal, which is what makes this the right tool for laying a
 /// molecule flat.
-fn principal_axes(atoms: &[String], pos: &[Vec3], centre: Vec3) -> Option<[[f64; 3]; 3]> {
+fn principal_axes(
+    atoms: &[String],
+    pos: &[Vec3],
+    centre: Vec3,
+) -> Result<[[f64; 3]; 3], String> {
+    ensure_same_length(atoms, pos)?;
+    if !centre.is_finite() {
+        return Err("The centre of mass is not finite".to_string());
+    }
+
     let mut inertia = Array2::<f64>::zeros((3, 3));
-    for (symbol, p) in atoms.iter().zip(pos) {
-        let mass = atomic_mass_amu(symbol).unwrap_or(12.0);
+    for (index, (symbol, p)) in atoms.iter().zip(pos).enumerate() {
+        let mass = validated_mass(symbol, p, index)?;
         let r = [
             (p.x - centre.x) as f64,
             (p.y - centre.y) as f64,
@@ -134,14 +198,43 @@ fn principal_axes(atoms: &[String], pos: &[Vec3], centre: Vec3) -> Option<[[f64;
             }
         }
     }
+    if inertia.iter().any(|value| !value.is_finite()) {
+        return Err("The inertia tensor is not finite".to_string());
+    }
 
-    let solver = LinAlg::new(Backend::Auto).ok()?;
-    let (values, vectors) = solver.eigh(&inertia).ok()?;
+    let solver = LinAlg::new(Backend::Auto)
+        .map_err(|error| format!("Could not initialize the eigensolver: {error}"))?;
+    let (values, vectors) = solver.eigh(&inertia).map_err(|error| {
+        format!("Could not determine principal axes; the geometry may be degenerate: {error}")
+    })?;
+    if values.iter().any(|value| !value.is_finite())
+        || vectors.iter().any(|value| !value.is_finite())
+    {
+        return Err("The eigensolver returned non-finite principal axes".to_string());
+    }
+
+    // A linear molecule may have one zero moment, and a planar molecule may have a small but
+    // nonzero normal moment. What is not orientable is a tensor without at least two resolved
+    // positive moments (including the all-coincident multi-atom case), or a significantly
+    // negative physical moment produced by an invalid decomposition.
+    let mut moments = values.to_vec();
+    moments.sort_by(|a, b| a.total_cmp(b));
+    let scale = moments.iter().fold(0.0_f64, |scale, value| scale.max(value.abs()));
+    if scale == 0.0 {
+        return Err("Cannot orient a multi-atom geometry with a zero inertia tensor".to_string());
+    }
+    let tolerance = 64.0 * f64::EPSILON * scale * atoms.len() as f64;
+    if moments[0] < -tolerance || moments[1] <= tolerance || moments[2] <= tolerance {
+        return Err(format!(
+            "Cannot orient a geometry with degenerate or invalid principal moments: {moments:?}"
+        ));
+    }
+
     // `eigh` returns ascending eigenvalues, so column 0 already has the smallest moment; sorting
     // explicitly costs nothing and does not depend on that promise.
     let mut order: Vec<usize> = (0..3).collect();
-    order.sort_by(|a, b| values[*a].partial_cmp(&values[*b]).unwrap());
-    Some(std::array::from_fn(|slot| {
+    order.sort_by(|a, b| values[*a].total_cmp(&values[*b]));
+    Ok(std::array::from_fn(|slot| {
         let column = order[slot];
         [
             vectors[(0, column)],
@@ -155,16 +248,21 @@ fn principal_axes(atoms: &[String], pos: &[Vec3], centre: Vec3) -> Option<[[f64;
 ///
 /// The axis it is flattest against becomes the plane normal and its longest axis the first
 /// in-plane direction, so a planar molecule ends up flat in the plane and a long one runs along
-/// it.
+/// it. Invalid masses, coordinates, or an unusable inertia tensor return an error rather than a
+/// silently substituted or unmodified structure.
 ///
 /// Always a proper rotation. An eigenvector set can come back left-handed, and applying it as-is
 /// would mirror the molecule -- turning R into S in a structure on its way to a calculation, with
 /// nothing on screen to show it. One axis is negated when that happens.
-pub fn orient(atoms: &[String], pos: &[Vec3], plane: Plane) -> Vec<Vec3> {
-    let centre = centre_of_mass(atoms, pos);
-    let Some(axes) = principal_axes(atoms, pos, centre) else {
-        return pos.to_vec();
-    };
+pub fn orient(atoms: &[String], pos: &[Vec3], plane: Plane) -> Result<Vec<Vec3>, String> {
+    let centre = centre_of_mass(atoms, pos)?;
+    if atoms.is_empty() {
+        return Ok(Vec::new());
+    }
+    if atoms.len() == 1 {
+        return Ok(vec![Vec3::ZERO]);
+    }
+    let axes = principal_axes(atoms, pos, centre)?;
 
     // Row `k` of the rotation is the principal axis that should end up along coordinate `k`.
     let [first, second] = plane.in_plane_axes();
@@ -175,63 +273,73 @@ pub fn orient(atoms: &[String], pos: &[Vec3], plane: Plane) -> Vec<Vec3> {
 
     // A reflection has determinant -1. Negating one row makes it a rotation without changing
     // which axis lies where.
-    if determinant(&rows) < 0.0 {
+    let det = determinant(&rows);
+    if !det.is_finite() || det == 0.0 {
+        return Err("The principal axes do not define a finite rotation".to_string());
+    }
+    if det < 0.0 {
         for value in rows[plane.normal_axis()].iter_mut() {
             *value = -*value;
         }
     }
 
-    pos.iter()
-        .map(|p| {
-            let r = [
-                (p.x - centre.x) as f64,
-                (p.y - centre.y) as f64,
-                (p.z - centre.z) as f64,
-            ];
-            Vec3::new(
-                dot(rows[0], r) as f32,
-                dot(rows[1], r) as f32,
-                dot(rows[2], r) as f32,
-            )
-        })
-        .collect()
+    finite_positions(
+        pos.iter()
+            .map(|p| {
+                let r = [
+                    (p.x - centre.x) as f64,
+                    (p.y - centre.y) as f64,
+                    (p.z - centre.z) as f64,
+                ];
+                Vec3::new(
+                    dot(rows[0], r) as f32,
+                    dot(rows[1], r) as f32,
+                    dot(rows[2], r) as f32,
+                )
+            })
+            .collect(),
+    )
 }
 
 /// Reflects the molecule through `plane`, about its centre of mass.
 ///
 /// This **is** a reflection: a chiral molecule comes back as its enantiomer. That is the point of
 /// the operation, and the panel says so.
-pub fn mirror(atoms: &[String], pos: &[Vec3], plane: Plane) -> Vec<Vec3> {
-    let centre = centre_of_mass(atoms, pos);
+pub fn mirror(atoms: &[String], pos: &[Vec3], plane: Plane) -> Result<Vec<Vec3>, String> {
+    let centre = centre_of_mass(atoms, pos)?;
     let axis = plane.normal_axis();
-    pos.iter()
-        .map(|p| {
-            let mut r = [p.x - centre.x, p.y - centre.y, p.z - centre.z];
-            r[axis] = -r[axis];
-            Vec3::new(r[0] + centre.x, r[1] + centre.y, r[2] + centre.z)
-        })
-        .collect()
+    finite_positions(
+        pos.iter()
+            .map(|p| {
+                let mut r = [p.x - centre.x, p.y - centre.y, p.z - centre.z];
+                r[axis] = -r[axis];
+                Vec3::new(r[0] + centre.x, r[1] + centre.y, r[2] + centre.z)
+            })
+            .collect(),
+    )
 }
 
 /// Turns the molecule over: a 180° rotation about `axis`, through its centre of mass.
 ///
 /// A proper rotation, so a chiral molecule is unchanged -- it is the same molecule seen from the
 /// other side, which is what distinguishes this from [`mirror`].
-pub fn flip(atoms: &[String], pos: &[Vec3], axis: Axis) -> Vec<Vec3> {
-    let centre = centre_of_mass(atoms, pos);
+pub fn flip(atoms: &[String], pos: &[Vec3], axis: Axis) -> Result<Vec<Vec3>, String> {
+    let centre = centre_of_mass(atoms, pos)?;
     let kept = axis.index();
-    pos.iter()
-        .map(|p| {
-            let mut r = [p.x - centre.x, p.y - centre.y, p.z - centre.z];
-            // 180° about an axis keeps that component and negates the other two.
-            for (index, value) in r.iter_mut().enumerate() {
-                if index != kept {
-                    *value = -*value;
+    finite_positions(
+        pos.iter()
+            .map(|p| {
+                let mut r = [p.x - centre.x, p.y - centre.y, p.z - centre.z];
+                // 180° about an axis keeps that component and negates the other two.
+                for (index, value) in r.iter_mut().enumerate() {
+                    if index != kept {
+                        *value = -*value;
+                    }
                 }
-            }
-            Vec3::new(r[0] + centre.x, r[1] + centre.y, r[2] + centre.z)
-        })
-        .collect()
+                Vec3::new(r[0] + centre.x, r[1] + centre.y, r[2] + centre.z)
+            })
+            .collect(),
+    )
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -324,7 +432,7 @@ mod tests {
     fn orienting_a_flat_molecule_lays_it_in_the_plane() {
         let (atoms, pos) = tilted_benzene();
         for plane in Plane::ALL {
-            let oriented = orient(&atoms, &pos, plane);
+            let oriented = orient(&atoms, &pos, plane).unwrap();
             let normal = spread(&oriented, plane.normal_axis());
             assert!(
                 normal < 1.0e-4,
@@ -344,7 +452,7 @@ mod tests {
         let (atoms, pos) = tilted_benzene();
         let before = distances(&pos);
         for plane in Plane::ALL {
-            let after = distances(&orient(&atoms, &pos, plane));
+            let after = distances(&orient(&atoms, &pos, plane).unwrap());
             for (a, b) in before.iter().zip(&after) {
                 assert!((a - b).abs() < 1.0e-3, "a distance changed from {a} to {b}");
             }
@@ -360,7 +468,7 @@ mod tests {
         let before = handedness(&pos);
         assert!(before.abs() > 0.1, "the test centre is not chiral");
         for plane in Plane::ALL {
-            let after = handedness(&orient(&atoms, &pos, plane));
+            let after = handedness(&orient(&atoms, &pos, plane).unwrap());
             assert!(
                 before.signum() == after.signum(),
                 "{} plane: handedness went from {before} to {after}",
@@ -375,7 +483,7 @@ mod tests {
         let (atoms, pos) = chiral_centre();
         let before = handedness(&pos);
         for plane in Plane::ALL {
-            let after = handedness(&mirror(&atoms, &pos, plane));
+            let after = handedness(&mirror(&atoms, &pos, plane).unwrap());
             assert!(
                 before.signum() != after.signum(),
                 "{} plane: handedness stayed {before}",
@@ -388,8 +496,8 @@ mod tests {
     fn mirroring_twice_returns_the_original() {
         let (atoms, pos) = tilted_benzene();
         for plane in Plane::ALL {
-            let once = mirror(&atoms, &pos, plane);
-            let twice = mirror(&atoms, &once, plane);
+            let once = mirror(&atoms, &pos, plane).unwrap();
+            let twice = mirror(&atoms, &once, plane).unwrap();
             for (a, b) in pos.iter().zip(&twice) {
                 assert!((*a - *b).length() < 1.0e-4);
             }
@@ -404,7 +512,7 @@ mod tests {
         let before = handedness(&pos);
         let before_distances = distances(&pos);
         for axis in Axis::ALL {
-            let flipped = flip(&atoms, &pos, axis);
+            let flipped = flip(&atoms, &pos, axis).unwrap();
             let after = handedness(&flipped);
             assert!(
                 before.signum() == after.signum(),
@@ -421,8 +529,8 @@ mod tests {
     fn flipping_twice_returns_the_original() {
         let (atoms, pos) = tilted_benzene();
         for axis in Axis::ALL {
-            let once = flip(&atoms, &pos, axis);
-            let twice = flip(&atoms, &once, axis);
+            let once = flip(&atoms, &pos, axis).unwrap();
+            let twice = flip(&atoms, &once, axis).unwrap();
             for (a, b) in pos.iter().zip(&twice) {
                 assert!((*a - *b).length() < 1.0e-4);
             }
@@ -434,7 +542,7 @@ mod tests {
     fn flipping_actually_moves_the_molecule() {
         let (atoms, pos) = tilted_benzene();
         for axis in Axis::ALL {
-            let flipped = flip(&atoms, &pos, axis);
+            let flipped = flip(&atoms, &pos, axis).unwrap();
             let moved = pos
                 .iter()
                 .zip(&flipped)
@@ -444,17 +552,72 @@ mod tests {
         }
     }
 
-    /// An empty or single-atom molecule must come back unchanged rather than panicking on a
-    /// degenerate inertia tensor.
+    /// Empty and single-atom molecules remain well-defined without an inertia eigensolve.
     #[test]
     fn degenerate_molecules_are_left_alone() {
-        assert!(orient(&[], &[], Plane::Xy).is_empty());
+        assert!(orient(&[], &[], Plane::Xy).unwrap().is_empty());
         let atoms = vec!["C".to_string()];
         let pos = vec![Vec3::new(1.0, 2.0, 3.0)];
-        let oriented = orient(&atoms, &pos, Plane::Xy);
+        let oriented = orient(&atoms, &pos, Plane::Xy).unwrap();
         assert_eq!(oriented.len(), 1);
         // A lone atom lands on the origin, being its own centre of mass.
         assert!(oriented[0].length() < 1.0e-5);
+    }
+
+    #[test]
+    fn coincident_multi_atom_geometry_has_no_usable_orientation() {
+        let atoms = vec!["C".to_string(), "H".to_string(), "H".to_string()];
+        let pos = vec![Vec3::new(1.0, 2.0, 3.0); 3];
+        let error = orient(&atoms, &pos, Plane::Xy).unwrap_err();
+        assert!(error.contains("zero inertia") || error.contains("degenerate"), "{error}");
+    }
+
+    #[test]
+    fn linear_molecules_keep_a_valid_orientation() {
+        let atoms = vec!["H".to_string(), "H".to_string(), "H".to_string()];
+        let pos = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+        ];
+        let oriented = orient(&atoms, &pos, Plane::Xy).unwrap();
+        assert!(oriented.iter().all(|position| position.is_finite()));
+    }
+
+    #[test]
+    fn unknown_masses_are_errors_for_every_coordinate_operation() {
+        let atoms = vec!["Xx".to_string()];
+        let pos = vec![Vec3::new(1.0, 2.0, 3.0)];
+        let results = [
+            orient(&atoms, &pos, Plane::Xy),
+            mirror(&atoms, &pos, Plane::Xy),
+            flip(&atoms, &pos, Axis::X),
+        ];
+        for result in results {
+            let error = result.unwrap_err();
+            assert!(error.contains("Unknown atomic mass"), "{error}");
+            assert!(error.contains("atom 1") && error.contains("Xx"), "{error}");
+        }
+    }
+
+    #[test]
+    fn mismatched_and_nonfinite_inputs_are_errors() {
+        let (atoms, pos) = tilted_benzene();
+        let error = orient(&atoms, &pos[..pos.len() - 1], Plane::Xy).unwrap_err();
+        assert!(error.contains("length mismatch"), "{error}");
+
+        let mut nonfinite = pos;
+        nonfinite[0].x = f32::NAN;
+        let results = [
+            orient(&atoms, &nonfinite, Plane::Xy),
+            mirror(&atoms, &nonfinite, Plane::Xy),
+            flip(&atoms, &nonfinite, Axis::X),
+        ];
+        for result in results {
+            let error = result.unwrap_err();
+            assert!(error.contains("non-finite coordinates"), "{error}");
+            assert!(error.contains("Atom 1"), "{error}");
+        }
     }
 
     #[test]

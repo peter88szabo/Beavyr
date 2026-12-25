@@ -15,6 +15,18 @@ fn water() -> Molecule {
 }
 
 #[test]
+fn low_level_real_atom_guard_rejects_every_dummy_spelling() {
+    assert!(ensure_real_atoms(&["H".to_string()]).is_ok());
+    assert!(ensure_real_atoms(&["h".to_string()]).is_ok());
+    assert!(ensure_real_atoms(&["Energy".to_string()]).is_err());
+    assert!(ensure_real_atoms(&[]).is_err());
+    for symbol in ["X", "x", " Xx ", "xx"] {
+        let error = ensure_real_atoms(&[symbol.to_string()]).unwrap_err();
+        assert!(error.contains("Dummy"), "{symbol}: {error}");
+    }
+}
+
+#[test]
 fn dummy_removal_preserves_real_coordinates_and_explicit_chemistry() {
     let mut mol = water();
     let mut topology = Topology::from_molecule(&mol);
@@ -217,4 +229,190 @@ fn dummy_constraint_is_rejected_instead_of_becoming_a_different_atom() {
         crate::conformer::ConformerError::Constraints(_)
     ));
     assert!(error.to_string().contains("dummy atom"));
+}
+
+#[test]
+fn strict_xyz_input_rejects_partial_nonfinite_dummy_and_extra_frames() {
+    let (atoms, positions) = real_xyz_input("2\ncomment\nH 0 0 0\nHe 1 2 3\n").unwrap();
+    assert_eq!(atoms, ["H", "He"]);
+    assert_eq!(positions, [0.0, 0.0, 0.0, 1.0, 2.0, 3.0]);
+    // Headerless input and an omitted counted comment remain supported.
+    assert_eq!(real_xyz_input("H 0 0 0\n").unwrap().0, ["H"]);
+    assert_eq!(real_xyz_input("1\nH 0 0 0\n").unwrap().0, ["H"]);
+    // Element matching is case-insensitive, and the returned symbols are the
+    // canonical spellings used for both submission and later result checks.
+    assert_eq!(real_xyz_input("1\n\nh 0 0 0\n").unwrap().0, ["H"]);
+    assert_eq!(
+        real_xyz_input_with_atoms("1\n\nh 0 0 0\n", &["H".to_string()])
+            .unwrap()
+            .0,
+        ["H"]
+    );
+
+    for input in [
+        "",
+        "2\n\nH 0 0 0\n",
+        "1\n\nH NaN 0 0\n",
+        "1\n\nX 0 0 0\n",
+        "1\n\nEnergy 0 0 0\n",
+        "1\n\nHh 0 0 0\n",
+        "1\n\nH 0 0 0\n1\n\nH 1 0 0\n",
+    ] {
+        assert!(real_xyz_input(input).is_err(), "accepted invalid XYZ: {input:?}");
+    }
+    let error = real_xyz_input_with_atoms("1\n\nH 0 0 0\n", &["He".to_string()])
+        .unwrap_err();
+    assert!(error.contains("mismatch"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn external_xyz_entry_points_reject_before_io_or_engine_launch() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Mutex;
+
+    let root = std::env::temp_dir().join(format!(
+        "beavyr-strict-xyz-boundary-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let marker = root.join("engine-launched");
+    let binary = root.join("fake-engine");
+    std::fs::write(
+        &binary,
+        format!("#!/bin/sh\nprintf launched > '{}'\nexit 0\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    for (index, (input, atoms)) in [
+        ("2\n\nH 0 0 0\n", vec!["H".to_string(), "H".to_string()]),
+        ("1\n\nX 0 0 0\n", vec!["X".to_string()]),
+        ("1\n\nH NaN 0 0\n", vec!["H".to_string()]),
+        ("1\n\nEnergy 0 0 0\n", vec!["Energy".to_string()]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let hess_dir = root.join(format!("hess-{index}"));
+        let result = crate::qchem_interfaces::xtb_freq::run_hess_cancellable(
+            crate::qchem_interfaces::program::QcProgram::Xtb,
+            &binary,
+            &hess_dir,
+            input,
+            &atoms,
+            0,
+            0,
+            1,
+            false,
+            &crate::qchem_interfaces::method::MethodConfig::default(),
+            &AtomicBool::new(false),
+            &Mutex::new(None),
+        );
+        assert!(result.is_err(), " Hessian accepted {input:?}");
+        assert!(!hess_dir.exists(), "Hessian created {hess_dir:?}");
+        assert!(!marker.exists(), "Hessian launched the engine for {input:?}");
+
+        let opt_dir = root.join(format!("opt-{index}"));
+        let result = crate::qchem_interfaces::xtb_optimize::run_optimize_cancellable(
+            crate::qchem_interfaces::program::QcProgram::Xtb,
+            &binary,
+            &opt_dir,
+            input,
+            0,
+            0,
+            1,
+            &crate::qchem_interfaces::method::MethodConfig::default(),
+            &AtomicBool::new(false),
+            &Mutex::new(None),
+        );
+        assert!(result.is_err(), "optimization accepted {input:?}");
+        assert!(!opt_dir.exists(), "optimization created {opt_dir:?}");
+        assert!(!marker.exists(), "optimization launched the engine for {input:?}");
+    }
+
+    let mismatch_dir = root.join("mismatch");
+    let result = crate::qchem_interfaces::xtb_freq::run_hess_cancellable(
+        crate::qchem_interfaces::program::QcProgram::Xtb,
+        &binary,
+        &mismatch_dir,
+        "1\n\nH 0 0 0\n",
+        &["He".to_string()],
+        0,
+        0,
+        1,
+        false,
+        &crate::qchem_interfaces::method::MethodConfig::default(),
+        &AtomicBool::new(false),
+        &Mutex::new(None),
+    );
+    assert!(result.is_err());
+    assert!(!mismatch_dir.exists());
+    assert!(!marker.exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn external_engines_receive_the_canonical_frame_that_was_validated() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Mutex;
+
+    let root = std::env::temp_dir().join(format!(
+        "beavyr-canonical-engine-input-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let binary = root.join("fake-engine");
+    std::fs::write(
+        &binary,
+        "#!/bin/sh\ncp input.xyz submitted.xyz\nexit 9\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    for (index, input) in ["h 0 0 0\n", "1\nh 0 0 0\n"].into_iter().enumerate() {
+        let opt_dir = root.join(format!("opt-{index}"));
+        let result = crate::qchem_interfaces::xtb_optimize::run_optimize_cancellable(
+            crate::qchem_interfaces::program::QcProgram::Xtb,
+            &binary,
+            &opt_dir,
+            input,
+            0,
+            0,
+            1,
+            &crate::qchem_interfaces::method::MethodConfig::default(),
+            &AtomicBool::new(false),
+            &Mutex::new(None),
+        );
+        assert!(result.is_err(), "the fake engine must stop after capturing input");
+        let submitted = std::fs::read_to_string(opt_dir.join("submitted.xyz")).unwrap();
+        assert!(submitted.starts_with("1\n\n"), "{submitted:?}");
+        assert!(submitted.contains("H "), "{submitted:?}");
+        assert!(!submitted.contains("h "), "{submitted:?}");
+        assert_eq!(real_xyz_input(&submitted).unwrap().0, ["H"]);
+
+        let hess_dir = root.join(format!("hess-{index}"));
+        let result = crate::qchem_interfaces::xtb_freq::run_hess_cancellable(
+            crate::qchem_interfaces::program::QcProgram::Xtb,
+            &binary,
+            &hess_dir,
+            input,
+            &["H".to_string()],
+            0,
+            0,
+            1,
+            false,
+            &crate::qchem_interfaces::method::MethodConfig::default(),
+            &AtomicBool::new(false),
+            &Mutex::new(None),
+        );
+        assert!(result.is_err(), "the fake engine must stop after capturing input");
+        let submitted = std::fs::read_to_string(hess_dir.join("submitted.xyz")).unwrap();
+        assert!(submitted.starts_with("1\n\n"), "{submitted:?}");
+        assert_eq!(real_xyz_input(&submitted).unwrap().0, ["H"]);
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }

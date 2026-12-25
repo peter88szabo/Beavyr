@@ -186,6 +186,9 @@ impl XtbFrequencyTask {
         self.last_message = None;
         self.last_is_error = false;
     }
+    pub(crate) fn has_active_mode(&self, panel: &XtbFreqPanelState) -> bool {
+        panel.selected_mode.is_some() || self.suspended_path.is_some()
+    }
 }
 
 impl FrequencyArchive {
@@ -323,8 +326,22 @@ impl XtbFrequencyTask {
         if self.is_running() {
             return;
         }
-        let (atoms, pos) = crate::molecule::without_dummies(atoms, pos);
-        let input_xyz = super::xtb_optimize::write_xyz_string(&atoms, &pos);
+        let (atoms, pos) = match crate::molecule::without_dummies(atoms, pos) {
+            Ok(filtered) => filtered,
+            Err(error) => {
+                self.last_message = Some(error);
+                self.last_is_error = true;
+                return;
+            }
+        };
+        let input_xyz = match super::xtb_optimize::write_xyz_string(&atoms, &pos) {
+            Ok(text) => text,
+            Err(error) => {
+                self.last_message = Some(error);
+                self.last_is_error = true;
+                return;
+            }
+        };
         // Owned, because the task outlives the caller's borrow.
         let method = method.clone();
         let binary = binary.to_path_buf();
@@ -437,10 +454,26 @@ pub(crate) fn run_hess_cancellable(
     cancel: &AtomicBool,
     child_slot: &Mutex<Option<Child>>,
 ) -> Result<RawFrequencyOutput, String> {
+    // Validate the exact frame and the accompanying atom slice before the
+    // built-in backend, scratch-directory creation, or process launch.
+    let (validated_atoms, validated_positions) =
+        crate::calculation_geometry::real_xyz_input_with_atoms(input_xyz, atoms)?;
+    // Submit exactly the canonical frame that was validated, including when
+    // the caller used headerless XYZ or omitted the optional comment line.
+    let canonical_xyz = super::xtb_optimize::write_xyz_string_f64(
+        &validated_atoms,
+        &validated_positions,
+    )?;
+    let validated_coords = || {
+        validated_positions
+            .chunks_exact(3)
+            .map(|row| row.to_vec())
+            .collect::<Vec<Vec<f64>>>()
+    };
     // DREIDING is part of Beavyr, so it needs no executable, no scratch directory and no output
     // parsing. It answers here and returns before any of that machinery is reached.
     if program == QcProgram::Dreiding {
-        return dreiding_hessian(input_xyz, atoms, need_gradient);
+        return dreiding_hessian(&canonical_xyz, &validated_atoms, need_gradient);
     }
     // A Python backend has no executable: it is run with `python3` from
     // Beavyr's own environment, which the panel checked before letting this
@@ -449,7 +482,7 @@ pub(crate) fn run_hess_cancellable(
         return Err(format!("{} path is empty", program.label()));
     }
     fs::create_dir_all(workdir).map_err(|e| format!("Failed to create workdir: {e}"))?;
-    fs::write(workdir.join("input.xyz"), input_xyz)
+    fs::write(workdir.join("input.xyz"), &canonical_xyz)
         .map_err(|e| format!("Failed to write input.xyz: {e}"))?;
 
     // Both of these are told what to do by a file, written before the process
@@ -458,25 +491,22 @@ pub(crate) fn run_hess_cancellable(
         QcProgram::Mrcc => return Err("Use the Quantum Chemistry panel for MRCC calculations.".into()),
         QcProgram::StdaXtb => return Err("sTDA-xTB calculates spectra only.".into()),
         QcProgram::So3lr => super::so3lr_run::write_xyz_job(
-            workdir, super::job::JobType::Frequencies, input_xyz, charge, multiplicity, method,
+            workdir, super::job::JobType::Frequencies, &canonical_xyz, charge, multiplicity, method,
         )?,
         QcProgram::Orca => {
-            let (_, symbols, coords) = parse_xyz_angstrom(input_xyz);
-            let flat: Vec<f64> = coords.into_iter().flatten().collect();
+            super::orca_run::clear_previous_outputs(workdir)?;
             let text = super::orca_run::input_text(
                 crate::qchem_interfaces::job::JobType::Frequencies,
                 charge,
                 multiplicity,
                 method,
                 &method.orca_extra,
-                &super::orca_run::xyz_body(&symbols, &flat),
+                &super::orca_run::xyz_body(&validated_atoms, &validated_positions),
             );
             fs::write(super::orca_run::job_files(workdir).input, text)
                 .map_err(|e| format!("Failed to write the ORCA input: {e}"))?;
         }
         QcProgram::PySCF => {
-            let (_, symbols, coords) = parse_xyz_angstrom(input_xyz);
-            let flat: Vec<f64> = coords.into_iter().flatten().collect();
             let text = super::pyscf_run::script_text(
                 crate::qchem_interfaces::job::JobType::Hessian,
                 charge,
@@ -487,17 +517,18 @@ pub(crate) fn run_hess_cancellable(
                 // These panels do not offer the orbital toggle; the general
                 // Quantum Chemistry panel does.
                 false,
-                &symbols,
-                &flat,
+                &validated_atoms,
+                &validated_positions,
             );
             fs::write(super::pyscf_run::job_files(workdir).script, text)
                 .map_err(|e| format!("Failed to write the PySCF script: {e}"))?;
         }
         QcProgram::SparrowPy => {
-            let (_, symbols, coords) = parse_xyz_angstrom(input_xyz);
-            let flat: Vec<f64> = coords.into_iter().flatten().collect();
             let files = super::sparrow_run::job_files(workdir);
-            fs::write(&files.geometry, super::sparrow_run::geometry_text(&symbols, &flat))
+            fs::write(
+                &files.geometry,
+                super::sparrow_run::geometry_text(&validated_atoms, &validated_positions),
+            )
                 .map_err(|e| format!("Failed to write the Sparrow geometry: {e}"))?;
             fs::write(
                 &files.script,
@@ -513,14 +544,12 @@ pub(crate) fn run_hess_cancellable(
             .map_err(|e| format!("Failed to write the Sparrow script: {e}"))?;
         }
         QcProgram::Psi4 | QcProgram::Psi4Py => {
-            let (_, symbols, coords) = parse_xyz_angstrom(input_xyz);
-            let flat: Vec<f64> = coords.into_iter().flatten().collect();
             super::xtb_optimize::write_psi4_job(
                 program,
                 crate::qchem_interfaces::job::JobType::Frequencies,
                 workdir,
-                &symbols,
-                &flat,
+                &validated_atoms,
+                &validated_positions,
                 charge,
                 multiplicity,
                 method,
@@ -646,6 +675,18 @@ pub(crate) fn run_hess_cancellable(
             program.label()
         ));
     }
+    if status.success() && matches!(program, QcProgram::Psi4 | QcProgram::Psi4Py) {
+        let log = super::psi4_run::captured_output(
+            workdir,
+            &stdout_path,
+            &workdir.join("xtb.stderr"),
+        );
+        super::psi4_run::check_output(
+            super::xtb_optimize::psi4_route(program),
+            &log,
+            true,
+        )?;
+    }
 
     if program == QcProgram::SparrowPy {
         // Sparrow has no frequency analysis; it hands over the matrix and
@@ -653,7 +694,8 @@ pub(crate) fn run_hess_cancellable(
         // reachable only after the successful-status guard above.
         let text = fs::read_to_string(super::sparrow_run::job_files(workdir).hessian)
             .map_err(|_| "Sparrow wrote no Hessian".to_string())?;
-        let (_, symbols, coords) = parse_xyz_angstrom(input_xyz);
+        let symbols = validated_atoms.clone();
+        let coords = validated_coords();
         let hessian = parse_turbomole_hessian(&text, symbols.len())?;
         let coords_bohr = coords
             .into_iter()
@@ -677,7 +719,8 @@ pub(crate) fn run_hess_cancellable(
         let files = super::psi4_run::job_files(workdir);
         let text = fs::read_to_string(&files.hessian)
             .map_err(|_| "Psi4 wrote no Hessian".to_string())?;
-        let (_, symbols, coords) = parse_xyz_angstrom(input_xyz);
+        let symbols = validated_atoms.clone();
+        let coords = validated_coords();
         let hessian = parse_turbomole_hessian(&text, symbols.len())?;
         let coords_bohr = coords
             .into_iter()
@@ -718,7 +761,8 @@ pub(crate) fn run_hess_cancellable(
     }
 
     if program == QcProgram::So3lr {
-        let (_, symbols, coords) = parse_xyz_angstrom(input_xyz);
+        let symbols = validated_atoms.clone();
+        let coords = validated_coords();
         let log = fs::read_to_string(&stdout_path).map_err(|e| e.to_string())?;
         let text = fs::read_to_string(workdir.join(super::so3lr_run::HESSIAN))
             .map_err(|e| format!("Cannot read the SO3LR Hessian: {e}"))?;
@@ -737,7 +781,8 @@ pub(crate) fn run_hess_cancellable(
         // takes it and no second matrix format enters the codebase.
         let text = fs::read_to_string(super::pyscf_run::job_files(workdir).hessian)
             .map_err(|_| "PySCF wrote no Hessian".to_string())?;
-        let (_, symbols, coords) = parse_xyz_angstrom(input_xyz);
+        let symbols = validated_atoms.clone();
+        let coords = validated_coords();
         let hessian = parse_turbomole_hessian(&text, symbols.len())?;
         let coords_bohr = coords
             .into_iter()
@@ -766,15 +811,14 @@ pub(crate) fn run_hess_cancellable(
         // unavailable rather than showing a row of zeroes.
         let log = fs::read_to_string(&stdout_path)
             .map_err(|_| "Behemoth wrote no output to read the Hessian from".to_string())?;
-        let hessian = super::behemoth::parse_hessian_for(&log, atoms)?;
-        let coords_bohr = parse_xyz_angstrom(input_xyz)
-            .2
+        let hessian = super::behemoth::parse_hessian_for(&log, &validated_atoms)?;
+        let coords_bohr = validated_coords()
             .into_iter()
             .flatten()
             .map(|c| c * ANGSTROM_TO_BOHR)
             .collect();
         return Ok(RawFrequencyOutput {
-            atoms: atoms.to_vec(),
+            atoms: validated_atoms.clone(),
             coords_bohr,
             hessian,
             vib_lines: Vec::new(),
@@ -1053,15 +1097,15 @@ enum HessianSource {
     Imported(Box<ImportedModes>),
 }
 
-/// Consume the vectors but leave the printed table for the output window.
-fn orca_source(output: &mut super::orca_output::Output) -> Result<HessianSource, String> {
+/// Copy the vectors but leave the printed table untouched for the output window.
+fn orca_source(output: &super::orca_output::Output) -> Result<HessianSource, String> {
     if output.frequencies.is_none() {
         return Err("No vibrational frequencies were printed in this ORCA output.".into());
     }
     if !output.matching_frequencies() {
         return Err("ORCA frequencies do not have a matching final geometry.".into());
     }
-    let data = output.frequencies.as_mut().unwrap();
+    let data = output.frequencies.as_ref().unwrap();
     if data.incomplete() {
         return Err("Analysis requires a complete frequency table. The printed rows are available in ORCA output.".into());
     }
@@ -1075,7 +1119,7 @@ fn orca_source(output: &mut super::orca_output::Output) -> Result<HessianSource,
     let mut frequencies_cm1 = Vec::with_capacity(count);
     let mut intensities = Vec::with_capacity(count);
     let mut low = Vec::new();
-    for row in &mut data.rows {
+    for row in &data.rows {
         if row.cm1 == 0.0 {
             low.push(row.cm1);
             continue;
@@ -1083,8 +1127,12 @@ fn orca_source(output: &mut super::orca_output::Output) -> Result<HessianSource,
         let col = frequencies_cm1.len();
         frequencies_cm1.push(row.cm1);
         intensities.push(row.intensity.unwrap_or(0.0));
-        if let Some(vector) = row.vector.take() {
-            for (dest, value) in modes.column_mut(col).iter_mut().zip(vector) {
+        if let Some(vector) = &row.vector {
+            for (dest, value) in modes
+                .column_mut(col)
+                .iter_mut()
+                .zip(vector.iter().copied())
+            {
                 *dest = value;
             }
         }
@@ -1108,8 +1156,18 @@ fn orca_source(output: &mut super::orca_output::Output) -> Result<HessianSource,
     Ok(HessianSource::Imported(Box::new(imported)))
 }
 
+fn clear_orca_import(panel: &mut XtbFreqPanelState, task: &mut XtbFrequencyTask) {
+    *task = XtbFrequencyTask::default();
+    panel.selected_mode = None;
+    panel.thermo_window_open = false;
+    panel.spectrum_window_open = false;
+    panel.gradient_file_name = None;
+}
+
 /// A structure import owns the geometry. Do not let a previous animation
 /// or the Hessian loader's pending geometry replace it on the next frame.
+/// Failed imports explicitly invalidate the old modes; the output caller also
+/// closes Vibrations because it is about to display the new output's geometry.
 pub(crate) fn load_orca_modes(
     output: &mut super::orca_output::Output,
     path: &Path,
@@ -1119,21 +1177,46 @@ pub(crate) fn load_orca_modes(
     if task.is_running() {
         return Err("A frequency calculation is running. Reopen this output after it finishes.".into());
     }
-    *task = XtbFrequencyTask::default();
-    panel.selected_mode = None;
-    panel.thermo_window_open = false;
-    panel.spectrum_window_open = false;
-    panel.gradient_file_name = None;
     if output.frequencies.as_ref().is_none_or(|f| f.incomplete()) || !output.matching_frequencies() {
+        clear_orca_import(panel, task);
         return Ok(false);
     }
-    let source = orca_source(output)?;
-    let ok = adopt_hessian(source, None, path, 1, panel, task);
-    task.pending_geometry = None;
+    // Parse and analyze into staging state. Success commits one new import;
+    // failure explicitly clears the old one rather than pairing it with the
+    // new output geometry owned by the caller.
+    let source = match orca_source(output) {
+        Ok(source) => source,
+        Err(error) => {
+            clear_orca_import(panel, task);
+            return Err(error);
+        }
+    };
+    let mut staged_panel = panel.clone();
+    let mut staged_task = XtbFrequencyTask::default();
+    staged_panel.selected_mode = None;
+    staged_panel.thermo_window_open = false;
+    staged_panel.spectrum_window_open = false;
+    staged_panel.gradient_file_name = None;
+    let ok = adopt_hessian(
+        source,
+        None,
+        path,
+        1,
+        &mut staged_panel,
+        &mut staged_task,
+    );
     if ok {
+        staged_task.pending_geometry = None;
+        *panel = staged_panel;
+        *task = staged_task;
         Ok(true)
     } else {
-        Err(task.last_message.clone().unwrap_or_else(|| "Could not import the ORCA modes.".into()))
+        let error = staged_task
+            .last_message
+            .clone()
+            .unwrap_or_else(|| "Could not import the ORCA modes.".into());
+        clear_orca_import(panel, task);
+        Err(error)
     }
 }
 
@@ -1477,6 +1560,54 @@ fn finish_panel_mode(
     }
 }
 
+/// Stop an obsolete mode before installing its replacement result.
+/// A matching suspended optimization path is restored; otherwise the viewer is
+/// left at the new result's equilibrium geometry. With no active mode this is
+/// a no-op and an ordinary optimization trajectory is left alone.
+pub(crate) fn stop_mode_for_replacement(
+    panel: &mut XtbFreqPanelState,
+    result: &FrequencyResult,
+    traj: &mut TrajectoryState,
+    saved: &mut Option<TrajectoryState>,
+) {
+    if panel.selected_mode.is_none() && saved.is_none() {
+        return;
+    }
+    panel.selected_mode = None;
+    finish_panel_mode(panel, result, traj, saved);
+    traj.mode = PlaybackMode::Once;
+    traj.playing = false;
+}
+
+pub(crate) fn stop_task_mode_for_replacement(
+    panel: &mut XtbFreqPanelState,
+    task: &mut XtbFrequencyTask,
+    result: &FrequencyResult,
+    traj: &mut TrajectoryState,
+) {
+    stop_mode_for_replacement(panel, result, traj, &mut task.suspended_path);
+}
+
+/// Invalidate every frequency artifact that belongs to the previous geometry.
+/// The caller remains responsible for applying or clearing the new trajectory.
+pub(crate) fn invalidate_frequency_for_new_geometry(
+    panel: &mut XtbFreqPanelState,
+    task: &mut XtbFrequencyTask,
+    traj: &mut TrajectoryState,
+) {
+    panel.selected_mode = None;
+    panel.gradient_file_name = None;
+    panel.thermo_window_open = false;
+    panel.spectrum_window_open = false;
+    task.result = None;
+    task.last_raw = None;
+    task.last_multiplicity = 0;
+    task.pending_geometry = None;
+    task.suspended_path = None;
+    traj.mode = PlaybackMode::Once;
+    traj.playing = false;
+}
+
 /// Stops a mode animation when the frequency window is closed.
 ///
 /// Closing the window used to leave the animation running, with the molecule
@@ -1539,9 +1670,36 @@ pub fn load_mode_animation(
     traj.fixed_bonds = false;
 }
 
+/// Analyze a completed raw Hessian before changing any stored result state.
+/// The raw source, multiplicity, and analyzed result therefore commit as one
+/// tuple; an analysis error leaves the previous complete tuple untouched.
+fn analyze_and_commit_raw(
+    raw: RawFrequencyOutput,
+    multiplicity: i32,
+    panel: &XtbFreqPanelState,
+    task: &mut XtbFrequencyTask,
+) -> Result<(usize, Option<String>), String> {
+    let analyzed = analyze(
+        raw.clone(),
+        multiplicity,
+        panel.eckart_mode,
+        panel.thermo_temp_k,
+        panel.thermo_freq_cutoff_cm1,
+        panel.frequency_scale,
+        panel.rot_symmetry,
+    )?;
+    let mode_count = analyzed.frequencies_cm1.len();
+    let note = analyzed.reaction_path_fallback_note.clone();
+    task.last_raw = Some(HessianSource::Computed(Box::new(raw)));
+    task.last_multiplicity = multiplicity;
+    task.result = Some(analyzed);
+    Ok((mode_count, note))
+}
+
 pub fn poll_xtb_frequencies(
     mut freq_task: ResMut<XtbFrequencyTask>,
-    panel_state: Res<XtbFreqPanelState>,
+    mut panel_state: ResMut<XtbFreqPanelState>,
+    mut traj: ResMut<TrajectoryState>,
 ) {
     let Some(task) = freq_task.task.as_mut() else {
         return;
@@ -1558,35 +1716,48 @@ pub fn poll_xtb_frequencies(
 
     match result {
         Ok(raw) => {
-            if let Some(dir) = &run_dir {
-                discard_xtb_run_dir(dir);
-            }
-            freq_task.last_raw = Some(HessianSource::Computed(Box::new(raw.clone())));
-            freq_task.last_multiplicity = multiplicity;
-            match analyze(
+            let analysis = analyze_and_commit_raw(
                 raw,
                 multiplicity,
-                panel_state.eckart_mode,
-                panel_state.thermo_temp_k,
-                panel_state.thermo_freq_cutoff_cm1,
-                panel_state.frequency_scale,
-                panel_state.rot_symmetry,
-            ) {
-                Ok(analyzed) => {
-                    let note = analyzed
-                        .reaction_path_fallback_note
-                        .clone()
-                        .map(|n| format!(" {n}"))
-                        .unwrap_or_default();
+                &panel_state,
+                &mut freq_task,
+            );
+            match analysis {
+                Ok((mode_count, note)) => {
+                    if let Some(result) = freq_task.result.clone() {
+                        let had_mode = freq_task.has_active_mode(&panel_state);
+                        stop_task_mode_for_replacement(
+                            &mut panel_state,
+                            &mut freq_task,
+                            &result,
+                            &mut traj,
+                        );
+                        if had_mode {
+                            // The UI applies this equilibrium to the Molecule as
+                            // well as the trajectory on the next frame.
+                            freq_task.pending_geometry = Some((
+                                result.atoms.clone(),
+                                result.coords_angstrom.clone(),
+                            ));
+                        }
+                    }
+                    if let Some(dir) = &run_dir {
+                        discard_xtb_run_dir(dir);
+                    }
+                    let note = note.map(|n| format!(" {n}")).unwrap_or_default();
                     freq_task.last_message = Some(format!(
-                        "xTB frequency calculation succeeded ({} modes).{note}",
-                        analyzed.frequencies_cm1.len()
+                        "xTB frequency calculation succeeded ({mode_count} modes).{note}"
                     ));
                     freq_task.last_is_error = false;
-                    freq_task.result = Some(analyzed);
                 }
                 Err(err) => {
-                    freq_task.last_message = Some(format!("Frequency analysis failed: {err}"));
+                    freq_task.last_message = Some(match &run_dir {
+                        Some(dir) => format!(
+                            "Frequency analysis failed: {err} (see {})",
+                            dir.display()
+                        ),
+                        None => format!("Frequency analysis failed: {err}"),
+                    });
                     freq_task.last_is_error = true;
                 }
             }
@@ -1701,6 +1872,7 @@ impl Default for XtbFreqPanelState {
 fn load_gradient_from_dialog(
     freq_panel: &mut XtbFreqPanelState,
     freq_task: &mut XtbFrequencyTask,
+    traj: &mut TrajectoryState,
 ) -> bool {
     let Some(path) = crate::recent_dir::pick_file(
         crate::recent_dir::open()
@@ -1709,7 +1881,7 @@ fn load_gradient_from_dialog(
     ) else {
         return false;
     };
-    load_gradient_from_path(&path, freq_panel, freq_task)
+    load_gradient_from_path(&path, freq_panel, freq_task, traj)
 }
 
 /// The half of the above that does the work, given a path we already have.
@@ -1721,6 +1893,7 @@ pub(crate) fn load_gradient_from_path(
     path: &std::path::Path,
     freq_panel: &mut XtbFreqPanelState,
     freq_task: &mut XtbFrequencyTask,
+    traj: &mut TrajectoryState,
 ) -> bool {
     let Some(HessianSource::Computed(raw)) = freq_task.last_raw.clone() else {
         freq_task.last_message = Some(
@@ -1752,14 +1925,46 @@ pub(crate) fn load_gradient_from_path(
     }
 
     let norm = gradient.norm();
+    if !norm.is_finite() {
+        freq_task.last_message = Some(format!(
+            "{}: the gradient norm is not finite.",
+            path.display()
+        ));
+        freq_task.last_is_error = true;
+        return false;
+    }
+    let atom_count = gradient.atoms.len();
     let mut updated = (*raw).clone();
     updated.gradient_bohr = Some(gradient.gradient_bohr);
-    freq_task.last_raw = Some(HessianSource::Computed(Box::new(updated)));
+    let source = HessianSource::Computed(Box::new(updated));
+    // Analyze the new pair before changing the live raw source, result, or
+    // gradient filename. A failed projection leaves the previous pair intact.
+    let analyzed = match analyze_source(
+        source.clone(),
+        freq_task.last_multiplicity,
+        freq_panel,
+    ) {
+        Ok(analyzed) => analyzed,
+        Err(error) => {
+            freq_task.last_message = Some(format!("Gradient analysis failed: {error}"));
+            freq_task.last_is_error = true;
+            return false;
+        }
+    };
+    let had_mode = freq_task.has_active_mode(freq_panel);
+    stop_task_mode_for_replacement(freq_panel, freq_task, &analyzed, traj);
+    if had_mode {
+        freq_task.pending_geometry = Some((
+            analyzed.atoms.clone(),
+            analyzed.coords_angstrom.clone(),
+        ));
+    }
+    freq_task.last_raw = Some(source);
+    freq_task.result = Some(analyzed);
     freq_panel.gradient_file_name =
         path.file_name().map(|n| n.to_string_lossy().into_owned());
     freq_task.last_message = Some(format!(
-        "Gradient loaded: norm {norm:.3e} Eh/bohr over {} atoms.",
-        gradient.atoms.len()
+        "Gradient loaded: norm {norm:.3e} Eh/bohr over {atom_count} atoms."
     ));
     freq_task.last_is_error = false;
     true
@@ -1838,6 +2043,12 @@ fn adopt_hessian(
     freq_panel: &mut XtbFreqPanelState,
     freq_task: &mut XtbFrequencyTask,
 ) -> bool {
+    // Keep the previous consistent state until the new source has analysed
+    // successfully. In particular, never pair a new raw matrix with an old result.
+    let previous_scale = freq_panel.frequency_scale;
+    let previous_gradient = freq_panel.gradient_file_name.clone();
+    let previous_selected = freq_panel.selected_mode.clone();
+    let previous_multiplicity = freq_task.last_multiplicity;
     let multiplicity = match &source {
         HessianSource::Imported(data) if data.program == "ORCA" => {
             // ORCA has already scaled the printed frequencies, even if a
@@ -1854,23 +2065,22 @@ fn adopt_hessian(
         HessianSource::Computed(raw) => raw.atoms.len(),
         HessianSource::Imported(imported) => imported.atoms.len(),
     };
-    freq_task.last_raw = Some(source);
-    // The gradient was checked against the previous structure, so it cannot be
-    // carried over to this one.
-    freq_panel.gradient_file_name = None;
-    freq_task.last_multiplicity = multiplicity;
-    freq_panel.selected_mode = None;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| path.display().to_string());
 
-    match reanalyze_stored_hessian(freq_panel, freq_task) {
-        true => {
-            if let Some(result) = &freq_task.result {
-                freq_task.pending_geometry =
-                    Some((result.atoms.clone(), result.coords_angstrom.clone()));
-            }
+    match analyze_source(source.clone(), multiplicity, freq_panel) {
+        Ok(result) => {
+            let pending = (result.atoms.clone(), result.coords_angstrom.clone());
+            freq_task.last_raw = Some(source);
+            freq_task.result = Some(result);
+            freq_task.pending_geometry = Some(pending);
+            freq_task.last_multiplicity = multiplicity;
+            // The gradient was checked against the previous structure, so it
+            // cannot be carried over to this one.
+            freq_panel.gradient_file_name = None;
+            freq_panel.selected_mode = None;
             let scaling = match file_scale {
                 Some(scale) => format!(", frequencies scaled by {scale} as the file asks"),
                 None => String::new(),
@@ -1880,10 +2090,41 @@ fn adopt_hessian(
             freq_task.last_is_error = false;
             true
         }
-        false => {
+        Err(error) => {
+            freq_panel.frequency_scale = previous_scale;
+            freq_panel.gradient_file_name = previous_gradient;
+            freq_panel.selected_mode = previous_selected;
+            freq_task.last_multiplicity = previous_multiplicity;
+            freq_task.last_message = Some(error);
             freq_task.last_is_error = true;
             false
         }
+    }
+}
+
+fn analyze_source(
+    source: HessianSource,
+    multiplicity: i32,
+    freq_panel: &XtbFreqPanelState,
+) -> Result<FrequencyResult, String> {
+    match source {
+        HessianSource::Computed(raw) => analyze(
+            *raw,
+            multiplicity,
+            freq_panel.eckart_mode,
+            freq_panel.thermo_temp_k,
+            freq_panel.thermo_freq_cutoff_cm1,
+            freq_panel.frequency_scale,
+            freq_panel.rot_symmetry,
+        ),
+        HessianSource::Imported(imported) => analyze_imported(
+            *imported,
+            multiplicity,
+            freq_panel.thermo_temp_k,
+            freq_panel.thermo_freq_cutoff_cm1,
+            freq_panel.frequency_scale,
+            freq_panel.rot_symmetry,
+        ),
     }
 }
 
@@ -1896,26 +2137,7 @@ fn reanalyze_stored_hessian(
     let Some(source) = freq_task.last_raw.clone() else {
         return false;
     };
-    let outcome = match source {
-        HessianSource::Computed(raw) => analyze(
-            *raw,
-            freq_task.last_multiplicity,
-            freq_panel.eckart_mode,
-            freq_panel.thermo_temp_k,
-            freq_panel.thermo_freq_cutoff_cm1,
-            freq_panel.frequency_scale,
-            freq_panel.rot_symmetry,
-        ),
-        HessianSource::Imported(imported) => analyze_imported(
-            *imported,
-            freq_task.last_multiplicity,
-            freq_panel.thermo_temp_k,
-            freq_panel.thermo_freq_cutoff_cm1,
-            freq_panel.frequency_scale,
-            freq_panel.rot_symmetry,
-        ),
-    };
-    match outcome {
+    match analyze_source(source, freq_task.last_multiplicity, freq_panel) {
         Ok(result) => {
             freq_task.result = Some(result);
             true
@@ -2035,7 +2257,7 @@ fn frequency_panel_body(
                      same geometry as the Hessian, which is checked when it is loaded.",
                     )
                     .clicked()
-                    && load_gradient_from_dialog(freq_panel, freq_task)
+                    && load_gradient_from_dialog(freq_panel, freq_task, traj)
                 {
                     reanalyze = true;
                 }
@@ -2517,13 +2739,14 @@ fn frequency_panel_body(
                         let animatable = result.is_animatable(i);
                         let button = ui
                             .add_enabled(
-                                animatable,
+                                animatable && (!running || is_animating_this_row),
                                 egui::Button::new(toggle_label).selected(is_animating_this_row),
                             )
-                            .on_disabled_hover_text(
-                                "The file lists this mode's frequency but no displacement \
-                                 vector, so there is nothing to animate.",
-                            );
+                            .on_disabled_hover_text(if !animatable {
+                                "The file lists this mode's frequency but no displacement vector, so there is nothing to animate."
+                            } else {
+                                "Wait for the frequency calculation to finish before selecting another mode."
+                            });
                         if button.clicked() {
                             if is_animating_this_row {
                                 finish_panel_mode(
@@ -4191,7 +4414,7 @@ mod tests {
             .into_iter()
             .map(|v| Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32))
             .collect();
-        let input_xyz = super::super::xtb_optimize::write_xyz_string(&atoms, &pos);
+        let input_xyz = super::super::xtb_optimize::write_xyz_string(&atoms, &pos).unwrap();
 
         let cancel = AtomicBool::new(false);
         let child_slot = Mutex::new(None);
@@ -4243,7 +4466,7 @@ mod tests {
             .into_iter()
             .map(|v| Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32))
             .collect();
-        let input_xyz = super::super::xtb_optimize::write_xyz_string(&atoms, &pos);
+        let input_xyz = super::super::xtb_optimize::write_xyz_string(&atoms, &pos).unwrap();
 
         let cancel = AtomicBool::new(false);
         let child_slot = Mutex::new(None);
@@ -4305,6 +4528,46 @@ mod tests {
     /// a real Bevy `App` update loop -- against a molecule loaded from
     /// `examples/h2o2.xyz`, the same way the panel would from `Molecule`.
     /// Skipped gracefully when no xTB binary is configured.
+    #[test]
+    fn frequency_start_rejects_invalid_vec3_geometry_before_spawning() {
+        let mut task = XtbFrequencyTask::default();
+        let binary = Path::new("/definitely/not/an/engine");
+        let all_dummy = vec!["X".to_string()];
+        task.start(
+            QcProgram::Xtb,
+            binary,
+            &all_dummy,
+            &[Vec3::ZERO],
+            0,
+            0,
+            1,
+            false,
+            &MethodConfig::default(),
+        );
+        assert!(!task.is_running());
+        assert!(task.last_is_error);
+        assert!(task.last_message.as_deref().unwrap_or_default().contains("no real atoms"));
+        assert!(task.run_dir.is_none());
+
+        let mut task = XtbFrequencyTask::default();
+        let atoms = vec!["H".to_string(), "X".to_string()];
+        task.start(
+            QcProgram::Xtb,
+            binary,
+            &atoms,
+            &[Vec3::ZERO],
+            0,
+            0,
+            1,
+            false,
+            &MethodConfig::default(),
+        );
+        assert!(!task.is_running());
+        assert!(task.last_is_error);
+        assert!(task.last_message.as_deref().unwrap_or_default().contains("length mismatch"));
+        assert!(task.run_dir.is_none());
+    }
+
     #[test]
     fn the_full_bevy_task_pipeline_produces_a_result_for_the_loaded_molecule() {
         let configured = super::super::xtb_optimize::default_xtb_executable();
@@ -4504,10 +4767,15 @@ mod process_status_tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let binary = dir.join("fake_psi4.sh");
+        let diagnostic = if label == "error" {
+            "printf 'Traceback (most recent call last):\\nPsi4 encountered an error\\n' >&2\n"
+        } else {
+            ""
+        };
         fs::write(
             &binary,
             format!(
-                "#!/bin/sh\ncat > hessian.txt <<'EOF'\n$hessian\n1 0 0\n0 1 0\n0 0 1\nEOF\nexit {exit_code}\n"
+                "#!/bin/sh\ncat > hessian.txt <<'EOF'\n$hessian\n1 0 0\n0 1 0\n0 0 1\nEOF\n{diagnostic}printf 'BEAVYR_PSI4_COMPLETED\\n'\nexit {exit_code}\n"
             ),
         )
         .unwrap();
@@ -4543,6 +4811,15 @@ mod process_status_tests {
         };
         assert!(err.contains("Psi4"), "{err}");
         assert!(err.contains("frequency calculation failed"), "{err}");
+    }
+
+    #[test]
+    fn a_zero_exit_psi4_error_banner_rejects_the_current_hessian() {
+        let result = run_fake_psi4("error", 0);
+        let Err(err) = result else {
+            panic!("a zero-exit error banner must not legitimize a Hessian");
+        };
+        assert!(err.contains("reported an error"), "{err}");
     }
 
     #[test]
@@ -4606,5 +4883,240 @@ mod orca_text_tests {
         let r = task.result.unwrap();
         assert_eq!(r.frequencies_cm1, [4200.25]);
         assert!(!r.is_animatable(0) && !r.has_ir_intensities());
+    }
+
+    #[test]
+    fn a_failed_orca_replacement_invalidates_the_previous_import() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/TS_Gamma-3-6_ZZ-S_11.out");
+        let mut panel = XtbFreqPanelState::default();
+        let mut task = XtbFrequencyTask::default();
+        assert!(load_hessian_from_path(&path, &mut panel, &mut task));
+        panel.thermo_window_open = true;
+        panel.spectrum_window_open = true;
+        let old_scale = panel.frequency_scale;
+
+        let mut out = super::super::orca_output::parse(
+            &std::fs::read_to_string(&path).unwrap(),
+        )
+        .unwrap();
+        out.geometry.as_mut().unwrap().atoms[0] = "Energy".into();
+        out.frequencies
+            .as_mut()
+            .unwrap()
+            .geometry
+            .as_mut()
+            .unwrap()
+            .atoms[0] = "Energy".into();
+        let error = load_orca_modes(&mut out, &path, &mut panel, &mut task)
+            .expect_err("an unknown element must fail the replacement analysis");
+        assert!(error.contains("Unknown element"), "{error}");
+        assert!(task.result.is_none());
+        assert!(task.last_raw.is_none());
+        assert!(task.pending_geometry.is_none());
+        assert_eq!(panel.frequency_scale, old_scale);
+        assert!(!panel.thermo_window_open);
+        assert!(!panel.spectrum_window_open);
+        assert!(panel.selected_mode.is_none());
+        assert!(panel.gradient_file_name.is_none());
+    }
+}
+
+#[cfg(test)]
+mod adoption_state_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_replacement_preserves_one_consistent_previous_state() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let geometry = std::fs::read_to_string(root.join("h2o2_hessian_geometry.xyz")).unwrap();
+        let (atoms, coordinates) = crate::calculation_geometry::real_xyz_input(&geometry).unwrap();
+        let hessian = super::super::hessian_io::load(
+            &root.join("h2o2_hessian"),
+            Some(&(atoms, coordinates)),
+        )
+        .unwrap();
+        let (source, scale) = calculated_source(hessian);
+        let mut panel = XtbFreqPanelState::default();
+        panel.frequency_scale = 0.97;
+        let mut task = XtbFrequencyTask::default();
+        assert!(adopt_hessian(
+            source,
+            scale,
+            Path::new("valid-hessian"),
+            1,
+            &mut panel,
+            &mut task
+        ));
+        let old_raw = task.last_raw.clone();
+        let old_result = task.result.clone();
+        let old_pending = task.pending_geometry.clone();
+        let old_multiplicity = task.last_multiplicity;
+        let old_scale = panel.frequency_scale;
+
+        let mut bad = match old_raw.clone().unwrap() {
+            HessianSource::Computed(raw) => *raw,
+            HessianSource::Imported(_) => panic!("expected a computed fixture"),
+        };
+        bad.hessian.fill(f64::NAN);
+        let completion_bad = bad.clone();
+        assert!(!adopt_hessian(
+            HessianSource::Computed(Box::new(bad)),
+            Some(0.5),
+            Path::new("bad-hessian"),
+            1,
+            &mut panel,
+            &mut task
+        ));
+        match (&task.last_raw, &old_raw) {
+            (Some(HessianSource::Computed(new)), Some(HessianSource::Computed(old))) => {
+                assert_eq!(new.hessian, old.hessian);
+            }
+            _ => panic!("the previous raw source was not preserved"),
+        }
+        let new_result = task.result.as_ref().unwrap();
+        let old_result = old_result.unwrap();
+        assert_eq!(new_result.frequencies_cm1, old_result.frequencies_cm1);
+        assert_eq!(new_result.atoms, old_result.atoms);
+        assert_eq!(task.pending_geometry, old_pending);
+        assert_eq!(task.last_multiplicity, old_multiplicity);
+        assert_eq!(panel.frequency_scale, old_scale);
+        assert!(task.last_is_error);
+
+        // The asynchronous completion path uses the same transaction: a new
+        // raw Hessian that fails analysis cannot be paired with the old result.
+        assert!(analyze_and_commit_raw(
+            completion_bad,
+            old_multiplicity,
+            &panel,
+            &mut task,
+        )
+        .is_err());
+        match (&task.last_raw, &old_raw) {
+            (Some(HessianSource::Computed(new)), Some(HessianSource::Computed(old))) => {
+                assert_eq!(new.hessian, old.hessian);
+            }
+            _ => panic!("completion replaced the previous raw source on failure"),
+        }
+        assert_eq!(
+            task.result.as_ref().unwrap().frequencies_cm1,
+            old_result.frequencies_cm1
+        );
+        assert_eq!(task.last_multiplicity, old_multiplicity);
+    }
+
+    #[test]
+    fn failed_gradient_projection_preserves_the_previous_pair_and_result() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let geometry = std::fs::read_to_string(root.join("h2o2_hessian_geometry.xyz")).unwrap();
+        let (atoms, coordinates) = crate::calculation_geometry::real_xyz_input(&geometry).unwrap();
+        let hessian = super::super::hessian_io::load(
+            &root.join("h2o2_hessian"),
+            Some(&(atoms, coordinates)),
+        )
+        .unwrap();
+        let (source, scale) = calculated_source(hessian);
+        let mut panel = XtbFreqPanelState::default();
+        panel.eckart_mode = crate::normalmode::EckartMode::ReactionPath;
+        let mut task = XtbFrequencyTask::default();
+        assert!(adopt_hessian(
+            source,
+            scale,
+            Path::new("valid-hessian"),
+            1,
+            &mut panel,
+            &mut task,
+        ));
+        let old_raw = task.last_raw.clone().unwrap();
+        let old_frequencies = task.result.as_ref().unwrap().frequencies_cm1.clone();
+        let old_gradient_name = panel.gradient_file_name.clone();
+        let raw = match &old_raw {
+            HessianSource::Computed(raw) => raw,
+            HessianSource::Imported(_) => panic!("expected a computed fixture"),
+        };
+
+        // Gradient proportional to each exact fixture mass is a pure
+        // mass-weighted translation. It passes parsing, norm, and geometry
+        // checks but leaves no internal reaction direction.
+        let mut text = format!(
+            "#\n# Number of atoms\n#\n{}\n#\n# The current total energy in Eh\n#\n-1.0\n#\n# The current gradient in Eh/bohr\n#\n",
+            raw.atoms.len()
+        );
+        for (index, _) in raw.atoms.iter().enumerate() {
+            let mass = raw.masses_amu.as_ref().unwrap()[index];
+            text.push_str(&format!("{mass} 0.0 0.0\n"));
+        }
+        text.push_str("#\n# The atomic numbers and current coordinates in Bohr\n#\n");
+        for (symbol, xyz) in raw.atoms.iter().zip(raw.coords_bohr.chunks_exact(3)) {
+            text.push_str(&format!(
+                "{} {:.12} {:.12} {:.12}\n",
+                crate::molecule::atomic_number(symbol).unwrap(),
+                xyz[0],
+                xyz[1],
+                xyz[2]
+            ));
+        }
+        let path = std::env::temp_dir().join(format!(
+            "beavyr-pure-translation-{}.engrad",
+            std::process::id()
+        ));
+        std::fs::write(&path, text).unwrap();
+        let mut traj = TrajectoryState::default();
+        assert!(!load_gradient_from_path(
+            &path,
+            &mut panel,
+            &mut task,
+            &mut traj,
+        ));
+        assert!(task
+            .last_message
+            .as_deref()
+            .unwrap()
+            .contains("Gradient analysis failed"));
+        match (&task.last_raw, &old_raw) {
+            (Some(HessianSource::Computed(new)), HessianSource::Computed(old)) => {
+                assert_eq!(new.hessian, old.hessian);
+                assert_eq!(new.gradient_bohr, old.gradient_bohr);
+            }
+            _ => panic!("the previous raw pair was not preserved"),
+        }
+        assert_eq!(
+            task.result.as_ref().unwrap().frequencies_cm1,
+            old_frequencies
+        );
+        assert_eq!(panel.gradient_file_name, old_gradient_name);
+
+        // Successful replacement stops the old selected mode and leaves the
+        // new equilibrium, while a subsequent structure change invalidates all
+        // frequency artifacts rather than leaving them beside new coordinates.
+        let result = task.result.clone().unwrap();
+        panel.selected_mode = Some(0);
+        load_mode_animation(
+            &mut traj,
+            &result.atoms,
+            &result.coords_angstrom,
+            &result.modes,
+            0,
+            0.1,
+            60.0,
+        );
+        assert!(traj.playing);
+        stop_task_mode_for_replacement(&mut panel, &mut task, &result, &mut traj);
+        assert!(panel.selected_mode.is_none());
+        assert!(!traj.playing);
+        assert_eq!(traj.mode, PlaybackMode::Once);
+        assert_eq!(traj.frames.len(), 1);
+        assert_eq!(traj.frames[0].pos, result.coords_angstrom);
+
+        panel.selected_mode = Some(0);
+        traj.playing = true;
+        invalidate_frequency_for_new_geometry(&mut panel, &mut task, &mut traj);
+        assert!(task.result.is_none());
+        assert!(task.last_raw.is_none());
+        assert!(task.pending_geometry.is_none());
+        assert!(panel.selected_mode.is_none());
+        assert!(panel.gradient_file_name.is_none());
+        assert!(!traj.playing);
+        let _ = std::fs::remove_file(path);
     }
 }

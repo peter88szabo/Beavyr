@@ -119,7 +119,7 @@ pub fn load(
                 );
             }
             let loaded = if kind == FileKind::Engrad {
-                xtb_freq::load_gradient_from_path(path, t.frequencies, t.task)
+                xtb_freq::load_gradient_from_path(path, t.frequencies, t.task, t.trajectory)
             } else {
                 xtb_freq::load_hessian_from_path(path, t.frequencies, t.task)
             };
@@ -135,7 +135,7 @@ pub fn load(
                     .clone()
                     .unwrap_or_else(|| format!("Cannot read {name}.")));
             }
-            if kind == FileKind::Hessian {
+            if matches!(kind, FileKind::Hessian | FileKind::Engrad) {
                 if let Some((atoms, pos)) = t.task.pending_geometry.take() {
                     t.mol.topology = None;
                     t.mol.atoms = atoms;
@@ -174,7 +174,15 @@ pub fn load(
                 t.camera.target = center;
             }
         }
-        t.frequencies.selected_mode = None;
+        if !matches!(kind, FileKind::Hessian | FileKind::Engrad) {
+            xtb_freq::invalidate_frequency_for_new_geometry(
+                t.frequencies,
+                t.task,
+                t.trajectory,
+            );
+        } else {
+            t.frequencies.selected_mode = None;
+        }
         t.history.replaced(previous, t.mol, t.trajectory, &name);
     }
     if let Some(tab) = kind.window() {

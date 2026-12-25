@@ -18,7 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 
 use crate::forcefield::dreiding::objective::{BOHR_TO_ANGSTROM, HARTREE_TO_KCAL};
 use crate::optimizer::minimum_cartesian::{
@@ -37,6 +37,57 @@ use super::{Conformer, ConformerOutcome};
 /// minutes. Where that judgement is wrong, the field in the panel overrides it, up to every
 /// conformer found.
 pub const DEFAULT_REFINE_TOP: usize = 24;
+
+fn validate_objective_geometry(atoms: &[String], coordinates_bohr: &[f64]) -> Result<()> {
+    crate::calculation_geometry::ensure_real_atoms(atoms).map_err(anyhow::Error::msg)?;
+    let expected = atoms.len().checked_mul(3).ok_or_else(|| anyhow!("Too many atoms"))?;
+    if coordinates_bohr.len() != expected {
+        bail!(
+            "Coordinate length mismatch: got {}, expected {}",
+            coordinates_bohr.len(),
+            expected
+        );
+    }
+    if coordinates_bohr.iter().any(|value| !value.is_finite()) {
+        bail!("Coordinates must be finite");
+    }
+    Ok(())
+}
+
+fn validate_gradient_buffer(gradient: &[f64], atoms: &[String]) -> Result<()> {
+    let expected = atoms.len().checked_mul(3).ok_or_else(|| anyhow!("Too many atoms"))?;
+    if gradient.len() != expected {
+        bail!(
+            "Gradient buffer length mismatch: got {}, expected {}",
+            gradient.len(),
+            expected
+        );
+    }
+    Ok(())
+}
+
+fn preflight_refinement(outcome: &ConformerOutcome, take: usize) -> Result<()> {
+    if outcome.conformers.is_empty() || take == 0 {
+        return Ok(());
+    }
+    if outcome.refined_with_xtb {
+        bail!("This search has already been re-ranked with GFN2-xTB.");
+    }
+    crate::calculation_geometry::ensure_real_atoms(&outcome.atoms).map_err(anyhow::Error::msg)?;
+    let expected = outcome.atoms.len().checked_mul(3).ok_or_else(|| anyhow!("Too many atoms"))?;
+    for (index, conformer) in outcome.conformers.iter().take(take).enumerate() {
+        if conformer.positions_angstrom.len() != expected
+            || conformer.positions_angstrom.iter().any(|value| !value.is_finite())
+        {
+            bail!(
+                "Conformer {} has an invalid geometry: expected {expected} finite coordinates, got {}.",
+                index + 1,
+                conformer.positions_angstrom.len()
+            );
+        }
+    }
+    Ok(())
+}
 
 /// An xTB calculation presented as an optimisable objective.
 ///
@@ -84,6 +135,7 @@ impl<'a> XtbObjective<'a> {
     }
 
     fn evaluate(&mut self, x: &[f64], mode: &str) -> Result<XtbCall> {
+        validate_objective_geometry(self.atoms, x)?;
         self.calls += 1;
         let call = call_xtb_in(&self.workdir, x, self.atoms, &self.input, mode)
             .map_err(anyhow::Error::msg)?;
@@ -146,6 +198,7 @@ impl<'a> BehemothObjective<'a> {
     fn evaluate(&mut self, x: &[f64]) -> Result<(f64, Vec<f64>)> {
         use crate::qchem_interfaces::behemoth::{gradient_command, parse_gradient};
 
+        validate_objective_geometry(self.atoms, x)?;
         self.calls += 1;
         std::fs::create_dir_all(&self.workdir)
             .map_err(|e| anyhow!("could not create {}: {e}", self.workdir.display()))?;
@@ -192,11 +245,11 @@ impl Objective for BehemothObjective<'_> {
     }
 
     fn gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<()> {
+        validate_gradient_buffer(grad, self.atoms)?;
         let (_, gradient) = self.evaluate(x)?;
-        if gradient.len() != grad.len() {
+        if gradient.len() != grad.len() || gradient.iter().any(|value| !value.is_finite()) {
             return Err(anyhow!(
-                "Behemoth returned {} gradient components for {} coordinates",
-                gradient.len(),
+                "Behemoth returned an invalid gradient for {} coordinates",
                 grad.len()
             ));
         }
@@ -205,11 +258,11 @@ impl Objective for BehemothObjective<'_> {
     }
 
     fn energy_gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<f64> {
+        validate_gradient_buffer(grad, self.atoms)?;
         let (energy, gradient) = self.evaluate(x)?;
-        if gradient.len() != grad.len() {
+        if gradient.len() != grad.len() || gradient.iter().any(|value| !value.is_finite()) {
             return Err(anyhow!(
-                "Behemoth returned {} gradient components for {} coordinates",
-                gradient.len(),
+                "Behemoth returned an invalid gradient for {} coordinates",
                 grad.len()
             ));
         }
@@ -228,11 +281,13 @@ impl Objective for XtbObjective<'_> {
     }
 
     fn energy_gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<f64> {
+        validate_gradient_buffer(grad, self.atoms)?;
         let call = self.evaluate(x, "--grad")?;
-        if call.gradient.len() != grad.len() {
+        if call.gradient.len() != grad.len()
+            || call.gradient.iter().any(|value| !value.is_finite())
+        {
             return Err(anyhow!(
-                "xTB returned {} gradient components for {} coordinates",
-                call.gradient.len(),
+                "xTB returned an invalid gradient for {} coordinates",
                 grad.len()
             ));
         }
@@ -298,6 +353,11 @@ pub fn rerank(
     multiplicity: i32,
     take: usize,
 ) -> Result<Refinement> {
+    if outcome.conformers.is_empty() || take == 0 {
+        return Ok(Refinement::default());
+    }
+    // Validate every selected geometry before allocating the scratch tree.
+    preflight_refinement(outcome, take)?;
     let scratch = super::ExternalScratch::new().map_err(anyhow::Error::msg)?;
     refine_with_xtb(outcome, binary, &scratch.0, charge, multiplicity, take)
 }
@@ -315,9 +375,9 @@ pub fn refine_with_xtb(
     if outcome.conformers.is_empty() || take == 0 {
         return Ok(Refinement::default());
     }
-    if outcome.refined_with_xtb {
-        anyhow::bail!("This search has already been re-ranked with GFN2-xTB.");
-    }
+    // Do not let an earlier valid conformer launch work before a later
+    // malformed selected geometry is discovered.
+    preflight_refinement(outcome, take)?;
 
     let mut ranked = Vec::with_capacity(take.min(outcome.conformers.len()));
     let mut unranked = Vec::new();
@@ -706,6 +766,116 @@ echo "TOTAL ENERGY $e"
         for (actual, expected) in parsed[0].iter().zip(expected) {
             assert!((actual - expected).abs() < 6.0e-13);
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn xtb_objective_rejects_invalid_input_before_external_work() {
+        let dir = crate::qchem_interfaces::xtb_optimize::create_xtb_run_dir(
+            &std::env::temp_dir(),
+        )
+        .unwrap();
+        let dummy = vec!["He".to_string(), "X".to_string()];
+        let mut objective = XtbObjective::new(
+            dir.clone(),
+            &dummy,
+            &dir.join("missing-xtb"),
+            "--gfn 2 -P 1",
+            0,
+            1,
+        );
+        let error = objective.energy(&[0.0; 6]).unwrap_err().to_string();
+        assert!(error.contains("Dummy"), "{error}");
+        assert_eq!(objective.calls, 0);
+        assert!(!dir.join("xtb_geom_file_for_abinitioMD.xyz").exists());
+
+        let real = vec!["He".to_string()];
+        let mut objective = XtbObjective::new(
+            dir.clone(),
+            &real,
+            &dir.join("missing-xtb"),
+            "--gfn 2 -P 1",
+            0,
+            1,
+        );
+        assert!(objective.energy(&[0.0; 2]).is_err());
+        assert!(objective.energy(&[f64::NAN, 0.0, 0.0]).is_err());
+        assert_eq!(objective.calls, 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn behemoth_objective_rejects_dummy_atoms_before_launch() {
+        let dir = crate::qchem_interfaces::xtb_optimize::create_xtb_run_dir(
+            &std::env::temp_dir(),
+        )
+        .unwrap();
+        let atoms = vec!["He".to_string(), "X".to_string()];
+        let mut objective = BehemothObjective::new(
+            dir.clone(),
+            &atoms,
+            &dir.join("missing-behemoth"),
+            crate::qchem_interfaces::method::MethodConfig::default(),
+            0,
+            1,
+        );
+
+        let error = objective.energy(&[0.0; 6]).unwrap_err().to_string();
+        assert!(error.contains("Dummy"), "{error}");
+        assert_eq!(objective.calls, 0, "an invalid input is not external work");
+        assert!(!dir.join("geometry.xyz").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn gradient_buffers_and_all_selected_geometries_are_preflighted() {
+        let dir = crate::qchem_interfaces::xtb_optimize::create_xtb_run_dir(
+            &std::env::temp_dir(),
+        )
+        .unwrap();
+        let atoms = vec!["He".to_string()];
+        let mut xtb = XtbObjective::new(
+            dir.join("xtb"),
+            &atoms,
+            &dir.join("missing-xtb"),
+            GFN2_SINGLE_THREAD,
+            0,
+            1,
+        );
+        let mut sentinel = [7.0; 3];
+        assert!(xtb.energy_gradient(&[0.0; 3], &mut sentinel[..2]).is_err());
+        assert_eq!(xtb.calls, 0);
+        assert_eq!(sentinel, [7.0; 3]);
+
+        let mut behemoth = BehemothObjective::new(
+            dir.join("behemoth"),
+            &atoms,
+            &dir.join("missing-behemoth"),
+            crate::qchem_interfaces::method::MethodConfig::default(),
+            0,
+            1,
+        );
+        assert!(behemoth
+            .energy_gradient(&[0.0; 3], &mut sentinel[..2])
+            .is_err());
+        assert_eq!(behemoth.calls, 0);
+        assert_eq!(sentinel, [7.0; 3]);
+
+        let mut outcome = search_result(2);
+        outcome.conformers[1].positions_angstrom[0] = f64::NAN;
+        let scratch = dir.join("preflight");
+        let error = refine_with_xtb(
+            &mut outcome,
+            &dir.join("missing-xtb"),
+            &scratch,
+            0,
+            1,
+            2,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("Conformer 2"), "{error}");
+        assert!(!scratch.join("conformer_000").exists());
+        assert!(!scratch.join("conformer_001").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

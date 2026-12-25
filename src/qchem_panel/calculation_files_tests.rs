@@ -369,3 +369,70 @@ fn panel_submissions_retain_energy_only_and_failed_runs_after_polling() {
         );
     }
 }
+
+#[test]
+fn invalid_panel_submissions_do_not_spawn_or_allocate_run_state() {
+    for (atoms, positions) in [
+        (vec!["X".to_string()], vec![0.0, 0.0, 0.0]),
+        (vec!["H".to_string()], vec![0.0, 0.0]),
+        (vec!["H".to_string()], vec![f64::NAN, 0.0, 0.0]),
+    ] {
+        let mut task = QcRunTask::default();
+        task.start(
+            QcProgram::Dreiding,
+            None,
+            JobType::SinglePoint,
+            PathBuf::new(),
+            atoms,
+            positions,
+            0,
+            1,
+            MethodConfig::default(),
+            Default::default(),
+            false,
+            None,
+        );
+        assert!(!task.is_running());
+        assert!(task.live_output.root.is_none());
+        assert!(task.last_is_error);
+        assert!(task.last_message.is_some());
+    }
+}
+
+#[test]
+fn invalid_calculation_records_are_rejected_before_the_first_directory() {
+    for (index, (atoms, positions)) in [
+        (vec!["X".to_string()], vec![0.0, 0.0, 0.0]),
+        (vec!["H".to_string()], vec![0.0, 0.0]),
+        (vec!["H".to_string()], vec![f64::NAN, 0.0, 0.0]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = std::env::temp_dir().join(format!(
+            "beavyr-invalid-record-{}-{index}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let result = record::begin(
+            &root,
+            &record::Request {
+                version: env!("CARGO_PKG_VERSION"),
+                program: QcProgram::Dreiding,
+                method: None,
+                job: JobType::SinglePoint,
+                executable: Path::new(""),
+                atoms: &atoms,
+                coordinates_angstrom: &positions,
+                charge: 0,
+                multiplicity: 1,
+                config: &MethodConfig::default(),
+                excited: Default::default(),
+                write_orbitals: false,
+                custom_input: None,
+            },
+        );
+        assert!(result.is_err());
+        assert!(!root.exists(), "invalid request created {root:?}");
+    }
+}

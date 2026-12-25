@@ -73,13 +73,24 @@ pub fn parse_xtb_grad(gradfile: &Path, natom: usize) -> Result<Vec<f64>, String>
     Ok(gradient)
 }
 
-pub fn print_structure(atoms: &[String], q_bohr: &[f64], filename: &Path) -> Result<(), String> {
-    if q_bohr.len() != atoms.len() * 3 {
+fn validate_structure(atoms: &[String], q_bohr: &[f64]) -> Result<(), String> {
+    crate::calculation_geometry::ensure_real_atoms(atoms)?;
+    let expected = atoms
+        .len()
+        .checked_mul(3)
+        .ok_or_else(|| "Too many atoms for a coordinate array".to_string())?;
+    if q_bohr.len() != expected {
         return Err("Coordinate length does not match atom count".to_string());
     }
     if q_bohr.iter().any(|value| !value.is_finite()) {
         return Err("Coordinates must be finite".to_string());
     }
+    Ok(())
+}
+
+pub fn print_structure(atoms: &[String], q_bohr: &[f64], filename: &Path) -> Result<(), String> {
+    validate_structure(atoms, q_bohr)?;
+    let atoms = crate::calculation_geometry::canonical_real_atoms(atoms)?;
     let mut file = fs::File::create(filename)
         .map_err(|e| format!("Failed to create XYZ file: {e}"))?;
     writeln!(file, "{}", atoms.len()).map_err(|e| e.to_string())?;
@@ -168,6 +179,8 @@ pub struct XtbCall {
     pub fell_back: bool,
 }
 
+/// Run xTB at aligned, real atoms. Dummy filtering belongs to panel preparation, not this
+/// low-level boundary, because gradient parsing uses the same atom count as the input writer.
 pub fn call_xtb_in(
     workdir: &Path,
     q_bohr: &[f64],
@@ -175,6 +188,9 @@ pub fn call_xtb_in(
     qcinput: &QcInput,
     arg: &str,
 ) -> Result<XtbCall, String> {
+    // Validate the complete input before creating the workdir or writing any
+    // file; print_structure repeats this as defense in depth for direct users.
+    validate_structure(atoms, q_bohr)?;
     if qcinput.path.as_os_str().is_empty() {
         return Err("XTB path is empty".to_string());
     }
@@ -263,22 +279,27 @@ pub fn xtb_hessian(
     atoms: &[String],
     qcinput: &QcInput,
 ) -> Result<Vec<Vec<f64>>, String> {
+    validate_structure(atoms, q_bohr)?;
     let dx = 0.002_f64;
     let ndim = q_bohr.len();
     let mut hess = vec![vec![0.0_f64; ndim]; ndim];
+    // Keep the caller's geometry untouched on both success and every error
+    // return. A failed finite-difference evaluation must not poison the next
+    // optimization step with a displaced coordinate.
+    let mut displaced = q_bohr.to_vec();
 
     for i in 0..ndim {
-        q_bohr[i] += dx;
-        let grad_p = xtb_force(q_bohr, atoms, qcinput)?;
+        displaced[i] += dx;
+        let grad_p = xtb_force(&displaced, atoms, qcinput)?;
 
-        q_bohr[i] -= 2.0 * dx;
-        let grad_m = xtb_force(q_bohr, atoms, qcinput)?;
+        displaced[i] -= 2.0 * dx;
+        let grad_m = xtb_force(&displaced, atoms, qcinput)?;
 
         for j in 0..ndim {
             hess[i][j] = 0.5 * (grad_p[j] - grad_m[j]) / dx;
         }
 
-        q_bohr[i] += dx;
+        displaced[i] += dx;
     }
 
     Ok(hess)
@@ -340,6 +361,79 @@ mod tests {
             &path
         )
         .is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn dummy_atoms_are_rejected_before_xtb_can_start() {
+        let dir = crate::qchem_interfaces::xtb_optimize::create_xtb_run_dir(
+            &std::env::temp_dir(),
+        )
+        .unwrap();
+        let atoms = vec!["He".to_string(), "X".to_string()];
+        let coordinates = [0.0; 6];
+        let geometry = dir.join("geometry.xyz");
+        let error = print_structure(&atoms, &coordinates, &geometry).unwrap_err();
+        assert!(error.contains("Dummy"), "{error}");
+        assert!(!geometry.exists(), "invalid input reached the XYZ writer");
+
+        let input = QcInput {
+            path: dir.join("missing-xtb"),
+            functional: String::new(),
+            charge: 0,
+            multiplicity: 1,
+            additional: String::new(),
+            wfu: false,
+        };
+        let error = call_xtb_in(&dir, &coordinates, &atoms, &input, "--grad").unwrap_err();
+        assert!(error.contains("Dummy"), "{error}");
+        assert!(!dir.join("xtb_geom_file_for_abinitioMD.xyz").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn malformed_coordinates_are_rejected_before_workdir_creation() {
+        let root = crate::qchem_interfaces::xtb_optimize::create_xtb_run_dir(
+            &std::env::temp_dir(),
+        )
+        .unwrap();
+        let workdir = root.join("must-not-exist");
+        let input = QcInput {
+            path: root.join("missing-xtb"),
+            functional: String::new(),
+            charge: 0,
+            multiplicity: 1,
+            additional: String::new(),
+            wfu: false,
+        };
+        for coordinates in [vec![0.0; 2], vec![f64::NAN, 0.0, 0.0]] {
+            assert!(call_xtb_in(
+                &workdir,
+                &coordinates,
+                &["He".to_string()],
+                &input,
+                "--grad"
+            )
+            .is_err());
+            assert!(!workdir.exists());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn structure_writer_canonicalizes_elements_before_creating_the_file() {
+        let dir = crate::qchem_interfaces::xtb_optimize::create_xtb_run_dir(
+            &std::env::temp_dir(),
+        )
+        .unwrap();
+        let path = dir.join("geometry.xyz");
+        print_structure(&["h".to_string()], &[0.0; 3], &path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.lines().nth(2).unwrap().trim_start().starts_with('H'), "{text}");
+        assert!(!text.contains("h "), "{text}");
+        let unknown = dir.join("unknown.xyz");
+        assert!(print_structure(&["Energy".to_string()], &[0.0; 3], &unknown).is_err());
+        assert!(!unknown.exists());
         fs::remove_dir_all(dir).unwrap();
     }
 

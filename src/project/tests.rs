@@ -26,6 +26,118 @@ pub(super) fn world() -> World {
 }
 
 #[test]
+fn optional_measurements_survive_full_project_round_trip() {
+    let mut world = world();
+    world.insert_resource(Molecule::from_xyz(
+        "4\n\nH 0 0 0\nH 1 0 0\nH 1 1 0\nH 0 1 0\n",
+    ));
+    {
+        let mut measurements = world.resource_mut::<crate::measurements::Measurements>();
+        measurements.add_angle(0, 1, 2, None);
+        measurements.add_angle(0, 1, 3, Some(90.0));
+        measurements.add_dihedral(0, 1, 2, 3, None);
+        measurements.add_dihedral(1, 0, 2, 3, Some(60.0));
+    }
+
+    let saved = Snapshot::capture(&world, Workspace::capture(&egui::Context::default())).unwrap();
+    let encoded = ron::ser::to_string(&saved).unwrap();
+    assert!(encoded.contains("degrees:90.0"), "full project must exercise legacy bare floats");
+    assert!(encoded.contains("degrees:60.0"), "full project must exercise legacy bare floats");
+
+    let explicit_some = encoded
+        .replace("degrees:90.0", "degrees:Some(90.0)")
+        .replace("degrees:60.0", "degrees:Some(60.0)");
+    assert_ne!(explicit_some, encoded);
+    let explicit_loaded: Snapshot = ron::from_str(&explicit_some).unwrap();
+    assert_eq!(explicit_loaded.measurements.angles[1].degrees, Some(90.0));
+    assert_eq!(explicit_loaded.measurements.dihedrals[1].degrees, Some(60.0));
+
+    let missing = encoded
+        .replace(",degrees:None", "")
+        .replace(",degrees:90.0", "")
+        .replace(",degrees:60.0", "");
+    assert!(!missing.contains("degrees:"), "test did not remove every degree field");
+    let missing_loaded: Snapshot = ron::from_str(&missing).unwrap();
+    assert!(missing_loaded.measurements.angles.iter().all(|angle| angle.degrees.is_none()));
+    assert!(missing_loaded
+        .measurements
+        .dihedrals
+        .iter()
+        .all(|dihedral| dihedral.degrees.is_none()));
+    let _ = missing_loaded.validate().unwrap();
+
+    // Exercise every accepted encoding through validation *and* application,
+    // not just deserialization. Missing fields intentionally restore None.
+    for (label, text) in [
+        ("bare", encoded.as_str()),
+        ("explicit Some", explicit_some.as_str()),
+        ("missing", missing.as_str()),
+    ] {
+        let mut world = self::world();
+        world.insert_resource(Molecule::from_xyz(
+            "4\n\nH 0 0 0\nH 1 0 0\nH 1 1 0\nH 0 1 0\n",
+        ));
+        let loaded: Snapshot = ron::from_str(text).unwrap();
+        let orbitals = loaded.validate().unwrap();
+        loaded.apply(&mut world, orbitals);
+        let restored = world
+            .resource::<ProjectState>()
+            .restored_measurements
+            .as_ref()
+            .unwrap();
+        assert_eq!(restored.angles[0].degrees, None, "{label}");
+        assert_eq!(restored.dihedrals[0].degrees, None, "{label}");
+        if label == "missing" {
+            assert!(restored.angles.iter().all(|angle| angle.degrees.is_none()));
+            assert!(restored.dihedrals.iter().all(|dihedral| dihedral.degrees.is_none()));
+        } else {
+            assert_eq!(restored.angles[1].degrees, Some(90.0), "{label}");
+            assert_eq!(restored.dihedrals[1].degrees, Some(60.0), "{label}");
+        }
+    }
+}
+
+#[test]
+fn nonfinite_distance_is_rejected_in_a_full_project() {
+    let mut world = world();
+    world.insert_resource(Molecule::from_xyz("2\n\nH 0 0 0\nH 1 0 0\n"));
+    world
+        .resource_mut::<crate::measurements::Measurements>()
+        .new_pair(0, 1, f32::NAN);
+    let saved = Snapshot::capture(&world, Workspace::capture(&egui::Context::default())).unwrap();
+    let encoded = ron::ser::to_string(&saved).unwrap();
+    let loaded: Snapshot = ron::from_str(&encoded).unwrap();
+    match loaded.validate() {
+        Err(error) => assert!(error.to_string().contains("measurement"), "{error}"),
+        Ok(_) => panic!("a full project with a NaN distance must be rejected"),
+    }
+}
+
+#[test]
+fn impossible_measurement_angles_are_rejected_in_a_full_project() {
+    for (needle, replacement) in [
+        ("degrees:90.0", "degrees:270.0"),
+        ("degrees:60.0", "degrees:540.0"),
+    ] {
+        let mut world = world();
+        world.insert_resource(Molecule::from_xyz(
+            "4\n\nH 0 0 0\nH 1 0 0\nH 1 1 0\nH 0 1 0\n",
+        ));
+        {
+            let mut measurements = world.resource_mut::<crate::measurements::Measurements>();
+            measurements.add_angle(0, 1, 2, Some(90.0));
+            measurements.add_dihedral(0, 1, 2, 3, Some(60.0));
+        }
+        let saved = Snapshot::capture(&world, Workspace::capture(&egui::Context::default())).unwrap();
+        let encoded = ron::ser::to_string(&saved).unwrap();
+        let modified = encoded.replace(needle, replacement);
+        assert_ne!(modified, encoded, "test did not inject {replacement}");
+        let loaded: Snapshot = ron::from_str(&modified).unwrap();
+        assert!(loaded.validate().is_err(), "accepted {replacement}");
+    }
+}
+
+#[test]
 fn saved_views_notes_and_frame_energies_survive_project_round_trip() {
     use crate::saved_views::{AtomLabel, Library, View};
     let mut world = world();
