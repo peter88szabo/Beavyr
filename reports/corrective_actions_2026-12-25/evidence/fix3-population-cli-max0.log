@@ -1,0 +1,40 @@
+Running as unit: beavyr-fix3-cli-max0-final.scope; invocation ID: 4d6bc87f0e494283bc953a96f620bd15
+warning: unused import: `parse_xyz_angstrom`
+  --> src/qchem_interfaces/xtb_freq.rs:22:40
+   |
+22 | use crate::molecule::{atomic_mass_amu, parse_xyz_angstrom, Molecule};
+   |                                        ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `SymEigen3` is never constructed
+  --> src/numerics/svd3.rs:18:12
+   |
+18 | pub struct SymEigen3 {
+   |            ^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `symmetric_eigen3` is never used
+  --> src/numerics/svd3.rs:24:8
+   |
+24 | pub fn symmetric_eigen3(input: &Mat3) -> SymEigen3 {
+   |        ^^^^^^^^^^^^^^^^
+
+warning: `Beavyr` (bin "Beavyr") generated 3 warnings (run `cargo fix --bin "Beavyr" -p Beavyr` to apply 1 suggestion)
+    Finished `dev` profile [optimized + debuginfo] target(s) in 0.45s
+     Running `target/debug/Beavyr confsearch --input /home/peter/DevCode/Beavyr/examples/conformer_search_cli/butane.xyz --level DREIDING --thoroughness quick --ncore 1 --max 0 --output /tmp/beavyr-fix3-max0.xyz`
+beavyr confsearch
+  input         /home/peter/DevCode/Beavyr/examples/conformer_search_cli/butane.xyz (14 atoms)
+  level         DREIDING
+  charge/mult   0 / 1
+  search        Quick, 1 at once, window 10 kcal/mol, fixed seed
+  found         2 conformers (1 rotors, 0 rings; 2 generations, 3 local optimisations, 0.0 s; no new sensible, distinct mutation could be generated)
+
+  rank   rel/kcal mol-1   E(DREIDING)/Eh        pop(298 K)
+     1            0.000                  n/a      0.7870
+     2            0.774                  n/a      0.2130
+
+  wrote         0 conformers to /tmp/beavyr-fix3-max0.xyz
+  omitted       2 of 2 ranked conformers (population 1.00000000, 100.0000%)
+  note          --max 0 requested an empty output; populations above still use the full ranked ensemble

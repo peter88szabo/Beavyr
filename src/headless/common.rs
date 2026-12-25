@@ -43,7 +43,8 @@ pub const SEARCH_HELP: &str = "    --input FILE          starting structure, XYZ
     --thoroughness T      quick, normal or thorough                      [default: normal]
     --ncore N             structures optimised at once                        [default: 4]
     --window KCAL         keep conformers within this window of the lowest   [default: 10]
-    --max N               write at most the N lowest conformers          [default: all]
+    --max N               write at most the N lowest-ranked results found
+                            (0 writes an empty file)       [default: all]
     --freeze-bond I,J     do not sample the torsion about bond I-J (repeat for several): keeps
                             a C=C (enol, alkene) or allyl configuration as given; bonds that
                             look double by length and are still sampled are listed at start
@@ -207,13 +208,9 @@ pub fn report_rejected_products(outcome: &crate::conformer::ConformerOutcome) {
     }
 }
 
-/// `--max N`, or everything.
+/// `--max N`, including zero, or everything when the option is absent.
 pub fn max_kept(args: &Args) -> Result<usize, String> {
-    let max = args.parsed("max", usize::MAX)?;
-    if max == 0 {
-        return Err("--max must be at least 1".into());
-    }
-    Ok(max)
+    args.parsed("max", usize::MAX)
 }
 
 /// Where to write: `--output`, or next to the input as `<stem>_<task>.xyz`.
@@ -267,5 +264,17 @@ mod tests {
         assert_eq!(parse_level("DREIDING").unwrap(), SearchEngine::Dreiding);
         assert_eq!(parse_level("TASI (Behemoth)").unwrap(), SearchEngine::Tasi);
         assert!(parse_level("PM7").is_err());
+    }
+
+    #[test]
+    fn max_accepts_zero_and_defaults_to_the_full_ensemble() {
+        let parse = |argv: &[&str]| {
+            let argv: Vec<String> = argv.iter().map(|value| value.to_string()).collect();
+            Args::parse(&argv, SEARCH_VALUED, SEARCH_FLAGS).unwrap()
+        };
+        assert_eq!(max_kept(&parse(&["--max", "0"])).unwrap(), 0);
+        assert_eq!(max_kept(&parse(&["--max", "3"])).unwrap(), 3);
+        assert_eq!(max_kept(&parse(&[])).unwrap(), usize::MAX);
+        assert!(max_kept(&parse(&["--max", "-1"])).is_err());
     }
 }

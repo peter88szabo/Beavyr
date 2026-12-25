@@ -1,0 +1,16 @@
+Running as unit: beavyr-fix3-results-window-final.scope; invocation ID: 15d08440c9244584b3cfa06f14f43242
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.31s
+     Running unittests src/main.rs (target/debug/deps/Beavyr-d939f29e04443b2b)
+
+running 8 tests
+test conformer::ui::results_window::tests::a_new_finished_search_opens_again_but_refinement_keeps_a_closed_window_closed ... ok
+test conformer::ui::results_window::tests::completion_opens_results_without_drawing_the_setup_panel ... ok
+test conformer::ui::results_window::tests::dismissed_results_stay_closed_and_the_reopen_button_works ... ok
+test conformer::ui::results_window::tests::loading_results_as_a_trajectory_works_from_the_separate_window ... ok
+test conformer::ui::results_window::tests::population_note_is_visible_and_states_the_search_limits ... ok
+test conformer::ui::results_window::tests::selecting_conformers_preserves_zoom_pan_and_orientation_while_refreshing_geometry ... ok
+test conformer::ui::results_window::tests::unranked_rows_show_the_reason_and_can_still_be_previewed ... ok
+test conformer::ui::results_window::tests::viewing_a_result_restores_its_atoms_and_reports_a_geometry_change ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 1968 filtered out; finished in 0.06s
+

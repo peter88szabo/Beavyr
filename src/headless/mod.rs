@@ -22,7 +22,7 @@ mod ts_confsearch;
 pub const TASKS: [(&str, &str); 2] = [
     (
         "confsearch",
-        "conformer search of a minimum (Conformer Search panel)",
+        "heuristic conformer search from a starting structure (Conformer Search panel)",
     ),
     (
         "ts-confsearch",

@@ -392,7 +392,11 @@ fn search_space(degrees_of_freedom: &[PreparedTorsion]) -> usize {
         .min(CEILING)
 }
 
-/// The result when a search found only one distinct minimum.
+/// Search-limited status used when only one distinct result was returned.
+pub(crate) const SINGLE_CONFORMER_TERMINATION: &str =
+    "one distinct minimum found by this search; other minima may exist";
+
+/// The result when a search returns one distinct minimum.
 ///
 /// Reached when the search cannot assemble two distinct starting minima to breed from. This is a
 /// property of the completed search, not proof that no other minimum exists.
@@ -456,7 +460,7 @@ fn single_conformer_with_options(
         structures_tried: 0,
         local_optimizations: 1,
         topology_changes: 0,
-        termination: "only one distinct minimum found".into(),
+        termination: SINGLE_CONFORMER_TERMINATION.into(),
         elapsed,
         workers,
         local_optimizer: LocalOptimizer::Cartesian,
@@ -611,7 +615,7 @@ fn assemble(
         structures_tried: result.statistics.attempted_structures,
         local_optimizations: result.statistics.local_optimizations,
         topology_changes: result.statistics.rejected_topology,
-        termination: format!("{:?}", result.termination),
+        termination: result.termination.to_string(),
         elapsed,
         workers,
         local_optimizer,
@@ -1640,7 +1644,7 @@ mod tests {
             rings::measure(&bohr, &ring).expect("six-ring")
         };
 
-        // The global minimum is a chair, at a pole of the puckering sphere.
+        // The lowest-energy conformer is a chair, at a pole of the puckering sphere.
         let lowest = pucker_of(&outcome.conformers[0]);
         assert!(
             lowest.theta_deg < 25.0 || lowest.theta_deg > 155.0,
@@ -1731,7 +1735,7 @@ mod tests {
             );
         }
 
-        // The global minimum must be a chair. Getting that wrong would be a real error.
+        // The lowest-energy conformer must be a chair. Getting that wrong would be a real error.
         assert!(
             is_chair(&puckers[0]),
             "the lowest conformer is not a chair: θ = {:.1}°",

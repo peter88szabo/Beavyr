@@ -110,6 +110,16 @@ fn completion_opens_results_without_drawing_the_setup_panel() {
 }
 
 #[test]
+fn population_note_is_visible_and_states_the_search_limits() {
+    let mut fixture = Fixture::new();
+    fixture.frame(vec![], false);
+    let (output, _, _) = fixture.frame(vec![], false);
+    text_position(&output, POPULATION_NOTE);
+    assert!(POPULATION_NOTE.contains("does not prove a global minimum"));
+    assert!(POPULATION_NOTE.contains("ranked conformers found"));
+}
+
+#[test]
 fn dismissed_results_stay_closed_and_the_reopen_button_works() {
     let mut fixture = Fixture::new();
     fixture.frame(vec![], false);

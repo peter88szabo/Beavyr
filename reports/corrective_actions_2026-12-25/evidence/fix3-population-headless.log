@@ -1,0 +1,22 @@
+Running as unit: beavyr-fix3-headless-final.scope; invocation ID: eee1d94b5865471bb544558da66bbf3e
+   Compiling Beavyr v0.9.0 (/home/peter/DevCode/Beavyr)
+    Finished `test` profile [optimized + debuginfo] target(s) in 2m 24s
+     Running unittests src/main.rs (target/debug/deps/Beavyr-d939f29e04443b2b)
+
+running 13 tests
+test headless::args::tests::atom_numbers_are_one_based_and_checked ... ok
+test headless::args::tests::unknown_and_missing_values_are_errors ... ok
+test headless::args::tests::values_flags_and_repeats ... ok
+test headless::common::tests::levels_accept_panel_labels_and_aliases ... ok
+test headless::common::tests::max_accepts_zero_and_defaults_to_the_full_ensemble ... ok
+test headless::confsearch::tests::help_states_population_scope_zero_limit_and_search_limits ... ok
+test headless::confsearch::tests::single_result_status_does_not_claim_global_uniqueness ... ok
+test headless::confsearch::tests::truncation_preserves_full_ensemble_populations_and_reports_the_omitted_tail ... ok
+test headless::confsearch::tests::unlimited_output_keeps_every_frame_and_omits_no_population ... ok
+test headless::confsearch::tests::zero_max_writes_an_empty_file_and_reports_the_entire_population_omitted ... ok
+test headless::tests::every_task_is_listed_in_help ... ok
+test headless::tests::files_and_flags_fall_through_to_the_viewer ... ok
+test headless::tests::task_help_succeeds_and_bad_options_fail ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 1963 filtered out; finished in 0.00s
+

@@ -127,7 +127,7 @@ pub(super) fn single_external_conformer(
         structures_tried: 0,
         local_optimizations: 1,
         topology_changes: 0,
-        termination: "only one distinct minimum found".into(),
+        termination: crate::conformer::SINGLE_CONFORMER_TERMINATION.into(),
         elapsed,
         workers,
         local_optimizer: LocalOptimizer::Cartesian,

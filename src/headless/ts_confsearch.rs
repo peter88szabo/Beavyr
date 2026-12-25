@@ -22,7 +22,7 @@ use crate::qchem_interfaces::program::QcProgram;
 
 use super::args::{atom_list, Args};
 use super::common::{self, SEARCH_FLAGS, SEARCH_HELP, SEARCH_VALUED};
-use super::confsearch::{describes_bond_breaking, write_conformers};
+use super::confsearch::{describes_bond_breaking, print_write_report, write_conformers};
 
 pub fn help() -> String {
     format!(
@@ -194,7 +194,9 @@ fn run_tstrail(args: &Args) -> Result<(), String> {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let kept = outcome.guesses.len().min(max);
+    let total = outcome.guesses.len();
+    let kept = total.min(max);
+    let omitted = total - kept;
     let mut text = String::new();
     println!();
     println!("  rank   rel/kcal mol-1   active lengths/Å         crossed");
@@ -212,9 +214,15 @@ fn run_tstrail(args: &Args) -> Result<(), String> {
             lengths,
             if guess.crossed { "yes" } else { "no" }
         );
+        let truncation = if omitted > 0 {
+            format!(" omitted={omitted}")
+        } else {
+            String::new()
+        };
         let comment = format!(
-            "{stem} TS-guess {}/{kept} level=GFN2-xTB (TStrail pathway maximum) rel={:.3} kcal/mol active: {lengths} crossed={}",
+            "{stem} TS-guess {}/{} level=GFN2-xTB (TStrail pathway maximum) rel={:.3} kcal/mol active: {lengths} crossed={}{truncation}",
             rank + 1,
+            total,
             guess.relative_energy_kcal,
             if guess.crossed { "yes" } else { "no" }
         );
@@ -224,6 +232,12 @@ fn run_tstrail(args: &Args) -> Result<(), String> {
         .map_err(|e| format!("could not write {}: {e}", output.display()))?;
     println!();
     println!("  wrote         {kept} TS guesses to {}", output.display());
+    println!(
+        "  omitted       {omitted} of {total} TS guesses (no Boltzmann population is assigned)"
+    );
+    if max == 0 && total > 0 {
+        println!("  note          --max 0 requested an empty output");
+    }
     println!("  cite          {}", tstrail::CITATION);
     Ok(())
 }
@@ -348,7 +362,7 @@ fn run_constrained(args: &Args) -> Result<(), String> {
         }
     }
     let written = write_conformers(&output, &outcome, &input, &level, max)?;
-    println!("  wrote         {written} conformers to {}", output.display());
+    print_write_report(&written, &output);
     println!(
         "  note          constrained minima, not saddle points: optimise each as a TS at the \
          level that matters"

@@ -35,7 +35,7 @@ pub(crate) fn print_search_header(
         options.torsion_mutation_probability, options.max_torsion_mutations
     );
     println!(
-        "Uniqueness threshold:  {:.3} Angstrom heavy-atom RMSD",
+        "Distinctness RMSD threshold: {:.3} Angstrom heavy-atom RMSD",
         options.rmsd_cutoff_angstrom
     );
     println!(
@@ -75,7 +75,7 @@ pub(crate) fn print_search_header(
     println!();
     println!(
         "{:>5} {:>18} {:>15} {:>10} {:>12} {:>12}",
-        "gen", "best E (Eh)", "spread (kcal/mol)", "population", "unique", "local opts"
+        "gen", "lowest E (Eh)", "spread (kcal/mol)", "population", "distinct", "local opts"
     );
 }
 
@@ -105,7 +105,10 @@ pub fn print_conformer_search_result(result: &ConformerSearchResult) {
     println!("Conformer-search result");
     println!("Termination:            {}", result.termination);
     println!("Generations completed:  {}", result.generations);
-    println!("Unique minima found:    {}", result.conformers.len());
+    println!(
+        "Distinct minima found (RMSD criterion): {}",
+        result.conformers.len()
+    );
     println!(
         "Local optimizations:    {} ({} nonconverged)",
         result.statistics.local_optimizations, result.statistics.nonconverged_optimizations
@@ -115,7 +118,7 @@ pub fn print_conformer_search_result(result: &ConformerSearchResult) {
         result.statistics.rejected_insensible, result.statistics.rejected_blacklisted
     );
     println!(
-        "Duplicate minima:       {}",
+        "RMSD-duplicate minima:  {}",
         result.statistics.duplicate_minima
     );
     println!(
@@ -124,7 +127,10 @@ pub fn print_conformer_search_result(result: &ConformerSearchResult) {
     );
     if let Some(best) = best {
         println!("------------------------------------------------------");
-        println!("Lowest conformer energy: {:>20.12} Eh", best.energy_hartree);
+        println!(
+            "Lowest conformer energy found: {:>20.12} Eh",
+            best.energy_hartree
+        );
         println!("======================================================");
     }
 }

@@ -160,8 +160,9 @@ pub fn search(
     }
 
     // A genetic search needs two distinct minima to breed from. Failing at a population of two
-    // means this search found only one -- true of unsubstituted cyclohexane, whose chair is the
-    // only minimum this force field keeps -- but is not proof of global uniqueness. Relax the
+    // means this search returned one distinct result -- as can happen for unsubstituted
+    // cyclohexane's chair on this force field -- but is not proof that no other minimum exists.
+    // Relax the
     // given structure and report it as the single conformer found, provided that relaxation
     // itself converged.
     // A constrained search must never fall back to relaxing the structure freely: the geometry is

@@ -59,7 +59,7 @@ impl fmt::Display for TerminationReason {
                 write!(formatter, "target energy {target_hartree:.12} Eh reached")
             }
             Self::MutationAttemptsExhausted => {
-                formatter.write_str("no new sensible, unique mutation could be generated")
+                formatter.write_str("no new sensible, distinct mutation could be generated")
             }
         }
     }

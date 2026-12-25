@@ -48,7 +48,7 @@ These are called fixes 1, 2, 3, and 4 in the latest request.
 
 - [18 — Fail-closed scientific input and calculation handoffs](18_input_validation_fail_closed.md): **RESOLVED within requested scope** in `87c134ba92f79369df76bc20c9d01f935e1aeacc`. Final suite: **1,905 passed, 0 failed, 63 ignored**.
 - [19 — Frequency-calculation capability metadata](19_capability_metadata.md): **RESOLVED for the reported Behemoth IR and DREIDING Hessian fields** in `d8d9a5581a1cffbb51a9373c5f2b5b86a88d67ab`. Final suite: **1,906 passed, 0 failed, 63 ignored**; real ORCA thermochemistry comparison passed.
-- `20_conformer_population_reporting.md` — **PENDING**: implementation and report have not been completed.
+- [20 — Conformer populations and output-limit reporting](20_conformer_population_reporting.md): **RESOLVED within the requested ranked-ensemble scope**; source-commit hash pending insertion after push. Final suite: **1,913 passed, 0 failed, 63 ignored**; unlimited, `--max 1`, and `--max 0` CLI controls passed.
 - `21_spectrum_conventions.md` — **PENDING**: implementation and report have not been completed.
 
 No status marked **PENDING** or **IN PROGRESS** may be read as resolved. The index and corresponding Markdown report will be updated before each numbered commit.

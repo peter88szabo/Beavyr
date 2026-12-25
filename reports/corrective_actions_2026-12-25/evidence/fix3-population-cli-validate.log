@@ -1,0 +1,5 @@
+Running as unit: beavyr-fix3-cli-validate-log.scope; invocation ID: 6d0d29c1dc414d29ae6f5f60024dfe45
+full populations: [0.78703354, 0.21296646] sum: 1.0
+truncated comment: butane conformer 1/2 level=DREIDING E=n/a Eh rel=0.000 kcal/mol pop=0.78703354 omitted=1 omitted_pop=0.21296646
+zero-limit output: empty; omitted population: 1.00000000
+all final CLI evidence checks passed

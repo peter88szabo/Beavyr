@@ -3,6 +3,10 @@
 use super::*;
 use std::time::Instant;
 
+const POPULATION_NOTE: &str = "Populations are Boltzmann factors at 298 K over the ranked \
+conformers found, without vibrational entropy or symmetry. This heuristic search does not prove \
+a global minimum or that every conformer was found.";
+
 #[derive(Default)]
 pub(crate) struct ResultActions {
     pub loaded: bool,
@@ -154,8 +158,8 @@ fn results_section(
     if outcome.generations > 1 && outcome.best_found_in_generation >= outcome.generations {
         ui.label(
             egui::RichText::new(
-                "The best conformer was found in the last generation, so the search was still \
-                 improving when it stopped -- try a higher search effort.",
+                "The lowest-energy conformer found so far appeared in the last generation, so \
+                 the search was still improving when it stopped -- try a higher search effort.",
             )
             .small()
             .color(egui::Color32::from_rgb(200, 160, 70)),
@@ -257,13 +261,7 @@ fn results_section(
         });
 
     ui.add_space(4.0);
-    ui.label(
-        egui::RichText::new(
-            "Populations are Boltzmann factors at 298 K, without vibrational entropy or symmetry.",
-        )
-        .small()
-        .weak(),
-    );
+    ui.label(egui::RichText::new(POPULATION_NOTE).small().weak());
 
     ui.add_space(8.0);
     ui.separator();
