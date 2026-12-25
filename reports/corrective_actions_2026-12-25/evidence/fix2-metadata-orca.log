@@ -1,0 +1,32 @@
+Running as unit: beavyr-fix2-capability-orca.scope; invocation ID: 25a771592aac4505aa7cb5f56b34b3f2
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.45s
+     Running unittests src/main.rs (target/debug/deps/Beavyr-d939f29e04443b2b)
+
+running 1 test
+test qchem_interfaces::xtb_freq::tests::real_orca_thermochemistry_matches_printed_output ... vibration 0: Beavyr 2169.818240 cm-1, ORCA 2169.818116 cm-1
+vibration 1: Beavyr 4139.629178 cm-1, ORCA 4139.628943 cm-1
+vibration 2: Beavyr 4390.662444 cm-1, ORCA 4390.662195 cm-1
+Settings: T=298.15 K, p=1 atm, multiplicity=1, sigma=2, scale=1, qRRHO reference=100 cm-1
+rotational constant 0: Beavyr 23.291820245 cm-1, ORCA 23.291842000 cm-1, diff -2.175e-5
+rotational constant 1: Beavyr 14.550404176 cm-1, ORCA 14.550418000 cm-1, diff -1.382e-5
+rotational constant 2: Beavyr 8.955747284 cm-1, ORCA 8.955756000 cm-1, diff -8.716e-6
+ZPE                                    Beavyr    0.024376644 Eh  ORCA    0.024376640 Eh  diff    3.888e-9 Eh
+Thermal vibrational U                  Beavyr    0.000000280 Eh  ORCA    0.000000280 Eh  diff   3.493e-10 Eh
+Thermal rotational U                   Beavyr    0.001416277 Eh  ORCA    0.001416270 Eh  diff    7.301e-9 Eh
+Thermal translational U                Beavyr    0.001416277 Eh  ORCA    0.001416270 Eh  diff    7.301e-9 Eh
+Total thermal correction               Beavyr    0.002832835 Eh  ORCA    0.002832820 Eh  diff    1.495e-8 Eh
+Total correction incl. ZPE             Beavyr    0.027209479 Eh  ORCA    0.027209470 Eh  diff    8.840e-9 Eh
+Thermal enthalpy RT                    Beavyr    0.000944185 Eh  ORCA    0.000944210 Eh  diff   -2.513e-8 Eh
+Absolute thermal energy                Beavyr  -74.938691711 Eh  ORCA  -74.938691730 Eh  diff    1.884e-8 Eh
+Absolute enthalpy                      Beavyr  -74.937747526 Eh  ORCA  -74.937747520 Eh  diff   -6.292e-9 Eh
+T*S electronic                         Beavyr    0.000000000 Eh  ORCA    0.000000000 Eh  diff     0.000e0 Eh
+T*S vibrational                        Beavyr    0.000000307 Eh  ORCA    0.000000310 Eh  diff   -2.879e-9 Eh
+T*S rotational                         Beavyr    0.005071136 Eh  ORCA    0.005071120 Eh  diff    1.624e-8 Eh
+T*S translational                      Beavyr    0.016443856 Eh  ORCA    0.016443800 Eh  diff    5.603e-8 Eh
+T*S total                              Beavyr    0.021515299 Eh  ORCA    0.021515230 Eh  diff    6.940e-8 Eh
+G - E(el)                              Beavyr    0.006638364 Eh  ORCA    0.006638440 Eh  diff   -7.569e-8 Eh
+Absolute Gibbs free energy             Beavyr  -74.959262826 Eh  ORCA  -74.959262750 Eh  diff   -7.569e-8 Eh
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1968 filtered out; finished in 1.45s
+

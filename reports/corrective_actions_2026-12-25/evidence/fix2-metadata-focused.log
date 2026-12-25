@@ -1,0 +1,17 @@
+Running as unit: beavyr-fix2-capabilities-green.scope; invocation ID: b14941b293264896a98d94d3c607f532
+   Compiling Beavyr v0.9.0 (/home/peter/DevCode/Beavyr)
+    Finished `test` profile [optimized + debuginfo] target(s) in 2m 28s
+     Running unittests src/main.rs (target/debug/deps/Beavyr-d939f29e04443b2b)
+
+running 8 tests
+test qchem_interfaces::capabilities::tests::dreiding_hessian_kind_matches_its_numerical_implementation ... ok
+test qchem_interfaces::capabilities::tests::every_program_can_be_optimised_one_way_or_another ... ok
+test qchem_interfaces::capabilities::tests::intensities_are_claimed_only_where_they_exist ... ok
+test qchem_interfaces::capabilities::tests::only_dreiding_runs_in_process ... ok
+test qchem_interfaces::capabilities::tests::only_python_backends_name_a_module ... ok
+test qchem_interfaces::capabilities::tests::sparrow_has_no_optimiser_of_its_own ... ok
+test qchem_interfaces::capabilities::tests::spectrum_only_backend_has_no_hessian ... ok
+test qchem_interfaces::capabilities::tests::the_launch_kind_agrees_with_runs_in_process ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 1961 filtered out; finished in 0.00s
+

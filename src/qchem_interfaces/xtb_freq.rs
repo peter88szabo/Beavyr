@@ -26,6 +26,7 @@ use crate::spectrum::broadening::{format_spectrum_dat, format_spectrum_sticks, B
 use crate::spectrum::plot::{draw_spectrum, SpectrumAxis};
 use crate::trajectory::{PlaybackMode, TrajectoryFrame, TrajectoryState};
 
+use super::capabilities::capabilities;
 use super::hessian_file::{parse_turbomole_hessian, parse_vibspectrum};
 use super::method::MethodConfig;
 use super::method_ui::method_config_ui;
@@ -2360,7 +2361,10 @@ fn frequency_panel_body(
                 egui::ComboBox::from_id_salt("freq_program")
                     .selected_text(freq_panel.program.label())
                     .show_ui(ui, |ui| {
-                        for program in QcProgram::ALL.into_iter().filter(|p| !matches!(p, QcProgram::StdaXtb | QcProgram::Mrcc)) {
+                        for program in QcProgram::ALL
+                            .into_iter()
+                            .filter(|program| capabilities(*program).hessian.is_available())
+                        {
                             ui.selectable_value(&mut freq_panel.program, program, program.label());
                         }
                     });
@@ -2382,6 +2386,7 @@ fn frequency_panel_body(
                     ui.weak("path set in Geometry Optimization");
                 }
             });
+            let caps = capabilities(freq_panel.program);
 
             // Blocked before the run when the launch environment cannot import the
             // backend, for the same reason as in the optimizer panel.
@@ -2411,17 +2416,34 @@ fn frequency_panel_body(
                 }
             });
 
-            if freq_panel.program.runs_in_process() {
-                ui.label(
-                egui::RichText::new(
-                    "Frequencies and normal modes, but no infrared intensities: an intensity is \
-                     the dipole derivative along a mode, and this force field has no charge \
-                     model to take a dipole from. Good for checking that a geometry really is a \
-                     minimum; not a substitute for a quantum-chemical Hessian.",
-                )
-                .small()
-                .weak(),
-            );
+            match freq_panel.program {
+                QcProgram::Dreiding if !caps.ir_intensities => {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{}: central differences of analytic gradients give frequencies and \
+                             normal modes, but no infrared intensities. An intensity is the dipole \
+                             derivative along a mode, and this force field has no charge model to \
+                             take a dipole from. Good for checking that a geometry really is a \
+                             minimum; not a substitute for a quantum-chemical Hessian.",
+                            caps.hessian.label(),
+                        ))
+                        .small()
+                        .weak(),
+                    );
+                }
+                QcProgram::Behemoth if !caps.ir_intensities => {
+                    ui.label(
+                        egui::RichText::new(
+                            "Behemoth --hessian supplies the matrix for frequencies, normal modes \
+                             and thermochemistry, but no infrared intensities. The IR column stays \
+                             N/A and the spectrum remains unavailable rather than displaying \
+                             fabricated zeroes.",
+                        )
+                        .small()
+                        .weak(),
+                    );
+                }
+                _ => {}
             }
 
             // The same block the optimizer draws, from the same implementation.

@@ -20,17 +20,28 @@ use super::program::QcProgram;
 /// How a backend produces a Hessian, if it can at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HessianKind {
-    /// The program differentiates twice itself. Fast and exact.
+    /// The program evaluates the second derivatives analytically.
     Analytic,
+    /// Numerical differentiation produces the Hessian. For DREIDING this is
+    /// central differences of analytic gradients, not an analytic Hessian.
+    FiniteDifference,
     /// No Hessian by any route.
     None,
 }
 
 impl HessianKind {
     /// Whether a Hessian can be had at all, however it is obtained.
-    #[cfg(test)]
     pub fn is_available(self) -> bool {
         !matches!(self, HessianKind::None)
+    }
+
+    /// Short, user-facing description of the route.
+    pub fn label(self) -> &'static str {
+        match self {
+            HessianKind::Analytic => "analytic Hessian",
+            HessianKind::FiniteDifference => "finite-difference Hessian",
+            HessianKind::None => "no Hessian available",
+        }
     }
 }
 
@@ -105,14 +116,15 @@ pub fn capabilities(program: QcProgram) -> Capabilities {
             launch: Launch::Binary,
             own_optimiser: true,
             hessian: HessianKind::Analytic,
-            ir_intensities: true,
+            ir_intensities: false,
         },
-        // The built-in force field. It has an analytic Hessian but no dipole
-        // model, so there is nothing to build a spectrum from.
+        // The built-in force field builds its Hessian by central differences
+        // of analytic gradients. It has no dipole model, so there is nothing
+        // to build a spectrum from.
         QcProgram::Dreiding => Capabilities {
             launch: Launch::InProcess,
             own_optimiser: true,
-            hessian: HessianKind::Analytic,
+            hessian: HessianKind::FiniteDifference,
             ir_intensities: false,
         },
         // ORCA: `Opt` and `Freq` on the keyword line. Its `.hess` carries an
@@ -271,6 +283,10 @@ mod tests {
         assert!(capabilities(QcProgram::Xtb).ir_intensities);
         assert!(capabilities(QcProgram::Orca).ir_intensities);
         assert!(
+            !capabilities(QcProgram::Behemoth).ir_intensities,
+            "Behemoth --hessian returns a matrix but no IR intensities"
+        );
+        assert!(
             !capabilities(QcProgram::Dreiding).ir_intensities,
             "a force field with no dipole model has no intensities"
         );
@@ -280,8 +296,18 @@ mod tests {
         );
     }
 
-    /// Every backend in this stage can produce a Hessian by some route, so the
-    /// frequency panel never has to refuse one outright.
+    /// DREIDING differentiates its analytic gradient numerically; calling that
+    /// an analytic Hessian misstates both the cost and the numerical error.
+    #[test]
+    fn dreiding_hessian_kind_matches_its_numerical_implementation() {
+        let hessian = capabilities(QcProgram::Dreiding).hessian;
+        assert_eq!(hessian, HessianKind::FiniteDifference);
+        assert!(hessian.is_available());
+        assert_eq!(hessian.label(), "finite-difference Hessian");
+    }
+
+    /// Hessian availability is explicit: spectrum-only backends are excluded,
+    /// while both analytic and numerical routes remain available.
     #[test]
     fn spectrum_only_backend_has_no_hessian() {
         for program in QcProgram::ALL {
