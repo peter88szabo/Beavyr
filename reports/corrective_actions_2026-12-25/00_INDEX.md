@@ -47,7 +47,7 @@ A passing test suite is not treated as proof that every scientific use case is c
 These are called fixes 1, 2, 3, and 4 in the latest request.
 
 - [18 — Fail-closed scientific input and calculation handoffs](18_input_validation_fail_closed.md): **RESOLVED within requested scope** in `87c134ba92f79369df76bc20c9d01f935e1aeacc`. Final suite: **1,905 passed, 0 failed, 63 ignored**.
-- [19 — Frequency-calculation capability metadata](19_capability_metadata.md): **RESOLVED for the reported Behemoth IR and DREIDING Hessian fields**; source-commit hash pending insertion after push. Final suite: **1,906 passed, 0 failed, 63 ignored**; real ORCA thermochemistry comparison passed.
+- [19 — Frequency-calculation capability metadata](19_capability_metadata.md): **RESOLVED for the reported Behemoth IR and DREIDING Hessian fields** in `d8d9a5581a1cffbb51a9373c5f2b5b86a88d67ab`. Final suite: **1,906 passed, 0 failed, 63 ignored**; real ORCA thermochemistry comparison passed.
 - `20_conformer_population_reporting.md` — **PENDING**: implementation and report have not been completed.
 - `21_spectrum_conventions.md` — **PENDING**: implementation and report have not been completed.
 
