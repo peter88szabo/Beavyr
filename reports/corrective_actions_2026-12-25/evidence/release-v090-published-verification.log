@@ -1,0 +1,9 @@
+Debian artifact matches published asset
+Arch artifact matches published asset
+Windows artifact matches published asset
+macOS artifact matches published asset
+--- Published SHA-256 ---
+29db7bf6ba17e57bc061229eaa68a0522aba87f52e39667f5c33ec0c5e6846cb  /home/peter/DevCode/Beavyr/target/release-v090-published/beavyr_0.9.0_amd64.deb
+109384a25f66037632676b5b24e82f270499030a84f3fd18715b7d5c7b443f58  /home/peter/DevCode/Beavyr/target/release-v090-published/beavyr-0.9.0-1-x86_64.pkg.tar.zst
+2b130debf8542ec5389bba78b02dd070ba07b1414b5b697f38964f77abdc5f34  /home/peter/DevCode/Beavyr/target/release-v090-published/beavyr-0.9.0-setup.exe
+ea6587008e60838624ce1516f658d0b039a7d33274b31b87295927d9d80002bd  /home/peter/DevCode/Beavyr/target/release-v090-published/beavyr-0.9.0-macos.dmg

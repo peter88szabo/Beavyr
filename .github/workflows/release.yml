@@ -1,12 +1,13 @@
 # Build the installers on GitHub's machines and attach them to a release.
+# BEAVYR_RECOVERY_V1: run-name records the full ref and recovery identity.
 #
 # Triggered by pushing a version tag:
 #
 #     git tag v0.1.0
 #     git push origin v0.1.0
 #
-# or by hand from the Actions tab, which builds the installers without making
-# a release (useful for checking a change compiles before you tag it).
+# or by hand from the Actions tab. Branch dispatches build without publishing;
+# release.sh --resume-release dispatches an exact tag to recover its release.
 #
 # This repository is private, so build time is metered: Linux costs one minute
 # per minute, a Windows machine two, and a Mac ten. A full release across the
@@ -17,6 +18,15 @@
 
 name: Release
 
+run-name: >-
+  ${{
+    inputs.macos_tag &&
+      format('Beavyr macOS {0} {1}', github.ref, inputs.macos_tag) ||
+    inputs.recovery_token &&
+      format('Beavyr recovery {0} {1}', github.ref, inputs.recovery_token) ||
+    format('Beavyr release {0}', github.ref)
+  }}
+
 on:
   push:
     tags:
@@ -25,6 +35,10 @@ on:
     inputs:
       macos_tag:
         description: 'Rebuild only the Mac installer for an existing tag (e.g. v0.9.0). Leave blank to build all platforms.'
+        type: string
+        required: false
+      recovery_token:
+        description: 'Unique token used by release.sh --resume-release to identify this exact full-tag run.'
         type: string
         required: false
 
@@ -374,7 +388,9 @@ jobs:
       contents: write
     needs: [linux, arch, windows, macos, macos_fallback]
     if: >-
-      ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') &&
+      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') &&
+          (github.event_name == 'push' ||
+           (github.event_name == 'workflow_dispatch' && inputs.macos_tag == '')) &&
           needs.linux.result == 'success' && needs.arch.result == 'success' &&
           needs.windows.result == 'success' &&
           (needs.macos.result == 'success' || needs.macos_fallback.result == 'success') }}
@@ -387,23 +403,75 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Check that all four installers are present
+      - name: Validate the complete release file set
         run: |
           ls -la dist
+          shopt -s nullglob
+          expected=()
+          for name in 16.png 32.png 64.png 128.png 256.png 512.png 1024.png beavyr.ico; do
+            file="dist/$name"
+            if [[ ! -f "$file" || ! -s "$file" ]]; then
+              echo "::error::Missing or empty icon file $file"
+              exit 1
+            fi
+            expected+=("$file")
+          done
           for suffix in .deb .pkg.tar.zst -setup.exe -macos.dmg; do
             files=(dist/*"$suffix")
-            if [[ ${#files[@]} != 1 || ! -s "${files[0]}" ]]; then
-              echo "::error::Expected one non-empty installer ending in $suffix"
+            if [[ ${#files[@]} != 1 ]]; then
+              echo "::error::Expected one installer ending in $suffix, found ${#files[@]}"
+              exit 1
+            fi
+            if [[ ! -f "${files[0]}" || ! -s "${files[0]}" ]]; then
+              echo "::error::Expected a non-empty regular installer ending in $suffix"
+              exit 1
+            fi
+            expected+=("${files[0]}")
+          done
+          actual=(dist/* dist/.[!.]* dist/..?*)
+          if [[ ${#actual[@]} -ne ${#expected[@]} ]]; then
+            echo "::error::Expected ${#expected[@]} release files, found ${#actual[@]}"
+            printf 'File in dist: %s\n' "${actual[@]}"
+            exit 1
+          fi
+          for file in "${actual[@]}"; do
+            known=false
+            for expected_file in "${expected[@]}"; do
+              if [[ "$file" == "$expected_file" ]]; then
+                known=true
+                break
+              fi
+            done
+            if [[ "$known" != true ]]; then
+              echo "::error::Unexpected release file $file"
               exit 1
             fi
           done
+          printf '%s\n' "${expected[@]}" > release-files.txt
+
+      - name: Verify the tag still identifies the built commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)"
+          if [[ "$actual" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME moved from $GITHUB_SHA to $actual; refusing publication"
+            exit 1
+          fi
 
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          mapfile -t release_files < release-files.txt
+          if [[ ${#release_files[@]} -ne 12 ]]; then
+            echo "::error::Validated release manifest must contain exactly 12 files"
+            exit 1
+          fi
           gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --target "$GITHUB_SHA" \
             --title "Beavyr $GITHUB_REF_NAME" \
             --generate-notes \
-            dist/*
+            "${release_files[@]}"

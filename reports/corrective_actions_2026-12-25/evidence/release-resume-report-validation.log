@@ -1,0 +1,52 @@
+Scope command line contains environment variable, which is not expanded by default for now, but will be expanded by default in the future. Use --expand-environment=yes/no to explicitly control it as needed.
+Running as unit: beavyr-resume-report-validation.scope; invocation ID: dfdfe3f5eb0a405d83dcd39d2e8fd6d0
+checked 127 local links across 25 Markdown files
+txt reports: []
+all local links resolve
+Report 24 required sections:
+## Problem
+## Cause
+## Correction
+## Resolution and verification
+## Commit
+## Evidence
+## Remaining limitations
+Scope command line contains environment variable, which is not expanded by default for now, but will be expanded by default in the future. Use --expand-environment=yes/no to explicitly control it as needed.
+Running as unit: beavyr-verified-report-validation.scope; invocation ID: ab808dbbcd0749a0b87140ca9f4adc6c
+Final report validation
+checked 130 local links across 25 Markdown files
+txt reports: []
+all local links resolve
+Report 24 required sections:
+## Problem
+## Cause
+## Correction
+## Resolution and verification
+## Commit
+## Evidence
+## Remaining limitations
+Running as unit: beavyr-final-link-check.scope; invocation ID: 2517208b52894596a2b6c2769e07bb11
+Post-organization link check
+checked 130 local links across 25 Markdown files
+txt reports: []
+all local links resolve
+ M .github/workflows/release.yml
+ M coninue_codex_2026_12_23.txt
+ M release.sh
+ M reports/corrective_actions_2026-12-25/00_INDEX.md
+?? reports/corrective_actions_2026-12-25/23_v0_9_0_release_recovery.md
+?? reports/corrective_actions_2026-12-25/24_release_resume_automation.md
+?? reports/corrective_actions_2026-12-25/evidence/release-resume-final-actionlint.log
+?? reports/corrective_actions_2026-12-25/evidence/release-resume-github-identity.log
+?? reports/corrective_actions_2026-12-25/evidence/release-resume-report-validation.log
+?? reports/corrective_actions_2026-12-25/evidence/release-resume-verified-real-provenance.log
+?? reports/corrective_actions_2026-12-25/evidence/release-resume-verified-syntax-workflow.log
+?? reports/corrective_actions_2026-12-25/evidence/release-resume-verified-tests.log
+?? reports/corrective_actions_2026-12-25/evidence/release-v090-artifact-checks.log
+?? reports/corrective_actions_2026-12-25/evidence/release-v090-dmg-verification.log
+?? reports/corrective_actions_2026-12-25/evidence/release-v090-full-macos.log
+?? reports/corrective_actions_2026-12-25/evidence/release-v090-jobs.json
+?? reports/corrective_actions_2026-12-25/evidence/release-v090-published-verification.log
+?? reports/corrective_actions_2026-12-25/evidence/release-v090-release.json
+?? reports/corrective_actions_2026-12-25/evidence/release-v090-run.json
+?? tests/release_resume_test.sh

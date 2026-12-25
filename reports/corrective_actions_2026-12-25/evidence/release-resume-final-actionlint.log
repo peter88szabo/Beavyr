@@ -1,0 +1,12 @@
+Scope command line contains environment variable, which is not expanded by default for now, but will be expanded by default in the future. Use --expand-environment=yes/no to explicitly control it as needed.
+Running as unit: beavyr-final-actionlint.scope; invocation ID: 83e256edb31b49a99322490ed585a53f
+bash: line 1: printf: `,': invalid format character
+Resource cap: CPUs 0-3, CPUQuota=400Scope command line contains environment variable, which is not expanded by default for now, but will be expanded by default in the future. Use --expand-environment=yes/no to explicitly control it as needed.
+Running as unit: beavyr-final-actionlint-2.scope; invocation ID: 83c90fc62ae947ddaa5e5c22e015a6da
+Retry with corrected evidence printing
+Resource cap: CPUs 0-3, CPUQuota=400%, MemoryMax=8000000000
+actionlint archive SHA-256 verified: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+1.7.12
+installed by downloading from release page
+built with go1.26.1 compiler for linux/amd64
+Final actionlint passed

@@ -1,0 +1,11 @@
+Running as unit: beavyr-verified-real.scope; invocation ID: 75a3df29a3cb48f28b4131e7d68bc212
+Tag before: 5e30c461de30632f11fd405c7eebf85c8d81e73f	refs/tags/v0.9.0
+Release v0.9.0 already exists; verifying it without starting another run.
+Release v0.9.0 is incomplete or has unverified provenance: release target master does not match immutable tag commit 3c8a50db78671daf60b1ab42c12b8b4f11bb397c
+Exit status: 1 (expected 1 for ambiguous historical target)
+Tag after:  5e30c461de30632f11fd405c7eebf85c8d81e73f	refs/tags/v0.9.0
+Tag ref unchanged; recovery lock released
+--- real gh calls permitted by read-only wrapper ---
+read-only gh wrapper: repo view git@github.com:peter88szabo/Beavyr.git --json nameWithOwner -q .nameWithOwner
+read-only gh wrapper: release view v0.9.0 --repo peter88szabo/Beavyr --json url\,assets\,isDraft\,tagName\,targetCommitish
+Expected fail-closed provenance result; no dispatch, watch, download, workflow read, or release mutation attempted

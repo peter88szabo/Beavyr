@@ -1,0 +1,953 @@
+macOS (.dmg)	Set up job	﻿2026-12-25T14:37:38.1703910Z Current runner version: '2.338.2'
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1723040Z ##[group]Runner Image Provisioner
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1723710Z Hosted Compute Agent
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1724140Z Version: 20261207.648
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1724550Z Commit: 28fb6ac5947595b6550f32bd231881ac121b6eb5
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1725020Z Build Date: 2026-12-07T12:11:09Z
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1725550Z Worker ID: {aec80aca-acf2-4bf1-822d-5db1ca8641a0}
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1726010Z Region: westus
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1726430Z Cloud: MacCloud
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1726770Z ##[endgroup]
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1728250Z ##[group]Operating System
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1728650Z macOS
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1728960Z 26.7.3
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1729280Z 25G342
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1729600Z ##[endgroup]
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1729950Z ##[group]Runner Image
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1730320Z Image: macos-26-arm64
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1730690Z Version: 20261215.0569.1
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1731490Z Included Software: https://github.com/actions/runner-images/blob/macos-26-arm64/20261215.0569/images/macos/macos-26-arm64-Readme.md
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1732660Z Image Release: https://github.com/actions/runner-images/releases/tag/macos-26-arm64%2F20261215.0569
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1733320Z ##[endgroup]
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1734100Z ##[group]GITHUB_TOKEN Permissions
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1736610Z Contents: write
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1737990Z Metadata: read
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1739020Z ##[endgroup]
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1742630Z Secret source: Actions
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1743380Z Cache mode: write
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.1743940Z Prepare workflow directory
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.2127580Z Prepare all required actions
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.2211740Z Getting action download info
+macOS (.dmg)	Set up job	2026-12-25T14:37:38.9660250Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+macOS (.dmg)	Set up job	2026-12-25T14:37:39.2679290Z Download action repository 'actions/download-artifact@v4' (SHA:d3f86a106a0bac45b974a628896c90dbdf5c8093)
+macOS (.dmg)	Set up job	2026-12-25T14:37:39.8214850Z Download action repository 'actions/cache@v4' (SHA:0057852bfaa89a56745cba8c7296529d2fc39830)
+macOS (.dmg)	Set up job	2026-12-25T14:37:39.9414960Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+macOS (.dmg)	Set up job	2026-12-25T14:37:40.2077780Z Complete job name: macOS (.dmg)
+macOS (.dmg)	Run actions/checkout@v4	﻿2026-12-25T14:37:40.3222960Z ##[group]Run actions/checkout@v4
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3223590Z with:
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3223940Z   sparse-checkout: src
+macOS (.dmg)	Run actions/checkout@v4	tests
+macOS (.dmg)	Run actions/checkout@v4	packaging
+macOS (.dmg)	Run actions/checkout@v4	
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3224360Z   fetch-depth: 1
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3224710Z   repository: peter88szabo/Beavyr
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3227650Z   token: ***
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3227970Z   ssh-strict: true
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3228290Z   ssh-user: git
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3228640Z   persist-credentials: true
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3229000Z   clean: true
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3229440Z   sparse-checkout-cone-mode: true
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3229840Z   fetch-tags: false
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3230240Z   show-progress: true
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3230590Z   lfs: false
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3230910Z   submodules: false
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3231240Z   set-safe-directory: true
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3231710Z   allow-unsafe-pr-checkout: false
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.3232440Z ##[endgroup]
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.8626680Z Syncing repository: peter88szabo/Beavyr
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.8628990Z ##[group]Getting Git version info
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.8629820Z Working directory is '/Users/runner/work/Beavyr/Beavyr'
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.8631340Z [command]/opt/homebrew/bin/git version
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9006940Z git version 2.56.1
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9028500Z ##[endgroup]
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9037940Z Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/91799ae1-5123-4656-9a3b-6ce429ec87b7/.gitconfig'
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9042770Z Temporarily overriding HOME='/Users/runner/work/_temp/91799ae1-5123-4656-9a3b-6ce429ec87b7' before making global git config changes
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9044220Z Adding repository directory to the temporary git global config as a safe directory
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9053270Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/Beavyr/Beavyr
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9189690Z Deleting the contents of '/Users/runner/work/Beavyr/Beavyr'
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9192330Z ##[group]Initializing the repository
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9195910Z [command]/opt/homebrew/bin/git init /Users/runner/work/Beavyr/Beavyr
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9421100Z hint: Using 'master' as the name for the initial branch. This default branch name
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9422340Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9423280Z hint: to use in all of your new repositories, which will suppress this warning,
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9423940Z hint: call:
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9424340Z hint:
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9424880Z hint: 	git config --global init.defaultBranch <name>
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9425420Z hint:
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9426000Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9426870Z hint: 'development'. The just-created branch can be renamed via this command:
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9427630Z hint:
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9428050Z hint: 	git branch -m <name>
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9428440Z hint:
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9429020Z hint: Disable this message with "git config set advice.defaultBranchName false"
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9431790Z Initialized empty Git repository in /Users/runner/work/Beavyr/Beavyr/.git/
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9447360Z [command]/opt/homebrew/bin/git remote add origin https://github.com/peter88szabo/Beavyr
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9549930Z ##[endgroup]
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9550780Z ##[group]Disabling automatic garbage collection
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9551560Z [command]/opt/homebrew/bin/git config --local gc.auto 0
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9653550Z ##[endgroup]
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9656210Z ##[group]Setting up auth
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9669070Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:40.9838720Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.1367450Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.1472770Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.2996540Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.3309680Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.5077190Z [command]/opt/homebrew/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.5189560Z ##[endgroup]
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.5201230Z ##[group]Fetching the repository
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.5204810Z [command]/opt/homebrew/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --filter=blob:none --depth=1 origin +3c8a50db78671daf60b1ab42c12b8b4f11bb397c:refs/tags/v0.9.0
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.9469340Z From https://github.com/peter88szabo/Beavyr
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.9572100Z  * [new ref]         3c8a50db78671daf60b1ab42c12b8b4f11bb397c -> v0.9.0
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.9705550Z ##[endgroup]
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.9707840Z ##[group]Determining the checkout info
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.9712150Z ##[endgroup]
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.9718870Z ##[group]Setting up sparse checkout
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.9720880Z [command]/opt/homebrew/bin/git sparse-checkout set src tests packaging
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.9726210Z ##[endgroup]
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.9728050Z ##[group]Checking out the ref
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:41.9729640Z [command]/opt/homebrew/bin/git checkout --progress --force refs/tags/v0.9.0
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:42.9111340Z HEAD is now at 3c8a50d Release v0.9.0
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:42.9141960Z ##[endgroup]
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:42.9234810Z [command]/opt/homebrew/bin/git log -1 --format=%H
+macOS (.dmg)	Run actions/checkout@v4	2026-12-25T14:37:42.9304460Z 3c8a50db78671daf60b1ab42c12b8b4f11bb397c
+macOS (.dmg)	Run actions/download-artifact@v4	﻿2026-12-25T14:37:42.9624610Z ##[group]Run actions/download-artifact@v4
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:42.9625690Z with:
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:42.9626340Z   name: icons
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:42.9626980Z   path: icons
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:42.9627660Z   merge-multiple: false
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:42.9628530Z   repository: peter88szabo/Beavyr
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:42.9629380Z   run-id: 51799570410
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:42.9630090Z ##[endgroup]
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:43.1484340Z Downloading single artifact
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:43.1993540Z (node:1195) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:43.1998340Z (Use `node --trace-deprecation ...` to show where the warning was created)
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:43.5209790Z Preparing to download the following artifacts:
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:43.5222180Z - icons (ID: 17853887234, Size: 115897, Expected Digest: sha256:e33116d55f95c6fc50355cad085b2e664fca117222f0c0871cc021c65518cb82)
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:43.7656220Z Redirecting to blob download url: https://productionresultssa19.blob.core.windows.net/actions-results/32ef9e78-9f7f-4293-ada8-adf18758d31e/workflow-job-run-37405c75-95ec-5ac3-ad45-6083c612903c/artifacts/04ce686a8565da3cfb36389923ed457c2229d6674f41d7d7c2bbd4c26855a0f3.zip
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:43.7657700Z Starting download of artifact to: /Users/runner/work/Beavyr/Beavyr/icons
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:44.0255190Z (node:1195) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:44.2027770Z SHA256 digest of downloaded artifact is e33116d55f95c6fc50355cad085b2e664fca117222f0c0871cc021c65518cb82
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:44.2029790Z Artifact download completed successfully.
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:44.2031100Z Total of 1 artifact(s) downloaded
+macOS (.dmg)	Run actions/download-artifact@v4	2026-12-25T14:37:44.2039490Z Download artifact has finished successfully
+macOS (.dmg)	Cache the crate registry	﻿2026-12-25T14:37:44.2979520Z ##[group]Run actions/cache@v4
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:44.2979830Z with:
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:44.2980080Z   path: ~/.cargo/registry/index
+macOS (.dmg)	Cache the crate registry	~/.cargo/registry/cache
+macOS (.dmg)	Cache the crate registry	~/.cargo/git/db
+macOS (.dmg)	Cache the crate registry	
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:44.2980560Z   key: cargo-macos-1cd1009caa319680785663b8c5a11916b716cc678ec6a725765f258b1fe70fab
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:44.2980930Z   restore-keys: cargo-macos-
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:44.2981250Z   enableCrossOsArchive: false
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:44.2981490Z   fail-on-cache-miss: false
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:44.3024920Z   lookup-only: false
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:44.3025240Z   save-always: false
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:44.3025420Z ##[endgroup]
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:44.4182060Z (node:1210) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:44.4184400Z (Use `node --trace-deprecation ...` to show where the warning was created)
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:44.6863340Z Cache hit for: cargo-macos-1cd1009caa319680785663b8c5a11916b716cc678ec6a725765f258b1fe70fab
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:44.6894170Z (node:1210) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:46.0099710Z Received 0 of 58778623 (0.0%), 0.0 MBs/sec
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:46.9776520Z Received 58778623 of 58778623 (100.0%), 28.5 MBs/sec
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:46.9882700Z Cache Size: ~56 MB (58778623 B)
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:46.9980830Z [command]/opt/homebrew/bin/gtar -xf /Users/runner/work/_temp/b3ef6557-d9f0-4590-b2d7-9efebb0ff003/cache.tzst -P -C /Users/runner/work/Beavyr/Beavyr --delay-directory-restore --use-compress-program unzstd
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:47.5097390Z Cache restored successfully
+macOS (.dmg)	Cache the crate registry	2026-12-25T14:37:47.5607670Z Cache restored from key: cargo-macos-1cd1009caa319680785663b8c5a11916b716cc678ec6a725765f258b1fe70fab
+macOS (.dmg)	Build for both Mac architectures	﻿2026-12-25T14:37:47.5959320Z ##[group]Run rustup target add aarch64-apple-darwin x86_64-apple-darwin
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:47.5962030Z [36;1mrustup target add aarch64-apple-darwin x86_64-apple-darwin[0m
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:47.5967880Z [36;1mcargo build --release --no-default-features --target aarch64-apple-darwin[0m
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:47.5968640Z [36;1mcargo build --release --no-default-features --target x86_64-apple-darwin[0m
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:47.5969100Z [36;1mmkdir -p stage[0m
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:47.5969540Z [36;1mlipo -create -output stage/beavyr \[0m
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:47.5969970Z [36;1m  target/aarch64-apple-darwin/release/Beavyr \[0m
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:47.5970360Z [36;1m  target/x86_64-apple-darwin/release/Beavyr[0m
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:47.5971350Z [36;1mlipo -info stage/beavyr[0m
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:47.6041980Z shell: /bin/bash -e {0}
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:47.6042360Z ##[endgroup]
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:47.8011280Z info: component rust-std is up to date
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:47.8027600Z info: downloading component rust-std
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:56.7863570Z    Compiling proc-macro2 v1.0.107
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:56.7993150Z    Compiling quote v1.0.47
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:56.8109750Z    Compiling unicode-ident v1.0.24
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:37:57.5499580Z    Compiling serde_core v1.0.229
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:02.4540690Z    Compiling serde v1.0.229
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:02.7527300Z    Compiling cfg-if v1.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:02.8220280Z    Compiling libc v0.2.189
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:03.3763090Z    Compiling syn v3.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:03.4103230Z    Compiling syn v2.0.119
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:06.3120290Z    Compiling libm v0.2.16
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:07.7368810Z    Compiling bytemuck_derive v1.12.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:07.8742920Z    Compiling serde_derive v1.0.229
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:08.2625960Z    Compiling objc2-encode v4.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:08.6394410Z    Compiling autocfg v1.5.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:08.6437470Z    Compiling bytemuck v1.25.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:08.9003420Z    Compiling bitflags v2.13.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:08.9283530Z    Compiling foldhash v0.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:09.0675170Z    Compiling pin-project-lite v0.2.17
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:09.1120740Z    Compiling log v0.4.34
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:09.1225020Z    Compiling objc2 v0.6.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:09.2948340Z    Compiling cfg_aliases v0.2.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:09.5003620Z    Compiling equivalent v1.0.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:09.7066980Z    Compiling hashbrown v0.17.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:10.5614420Z    Compiling thiserror v2.0.20
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:11.0639340Z    Compiling num-traits v0.2.19
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:11.1426600Z    Compiling smallvec v1.16.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:11.2229270Z    Compiling thiserror-impl v2.0.20
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:11.2749130Z    Compiling arrayvec v0.7.8
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:11.4819860Z    Compiling winnow v1.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:11.9426840Z    Compiling indexmap v2.14.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:12.4904830Z    Compiling toml_parser v1.1.3+spec-1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:12.5590440Z    Compiling toml_datetime v1.1.1+spec-1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:12.7592250Z    Compiling hashbrown v0.16.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:12.9976780Z    Compiling toml_edit v0.25.13+spec-1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:13.2402010Z    Compiling parking v2.2.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:13.4627460Z    Compiling crossbeam-utils v0.8.22
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:13.5369830Z    Compiling futures-core v0.3.34
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:13.8192220Z    Compiling bevy_macro_utils v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:14.0872120Z    Compiling getrandom v0.4.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:14.3050380Z    Compiling once_cell v1.21.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:14.5878930Z    Compiling block2 v0.6.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:14.6951680Z    Compiling futures-io v0.3.34
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:14.8293980Z    Compiling fastrand v2.5.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:14.8419960Z    Compiling raw-window-handle v0.6.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:15.0787930Z    Compiling event-listener v5.4.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:15.0953840Z    Compiling uuid v1.26.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:15.1192410Z    Compiling futures-lite v2.6.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:15.3694710Z    Compiling event-listener-strategy v0.5.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:15.4664650Z    Compiling concurrent-queue v2.5.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:15.5708960Z    Compiling version_check v0.9.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:15.6830570Z    Compiling wgpu-types v29.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:15.8821340Z    Compiling objc2-core-foundation v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:16.0843100Z    Compiling encase_derive_impl v0.12.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:16.4091710Z    Compiling typewit v1.15.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:16.5968570Z    Compiling typeid v1.0.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:16.9551760Z    Compiling const_panic v0.2.17
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:17.1317870Z    Compiling async-channel v2.5.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:17.3190050Z    Compiling unicode-segmentation v1.13.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:17.7104900Z    Compiling rand_core v0.10.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:17.7308950Z    Compiling convert_case v0.10.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:17.8969940Z    Compiling rand v0.10.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:18.0976720Z    Compiling encase_derive v0.12.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:18.4682940Z    Compiling spin v0.10.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:18.5747360Z    Compiling unicode-xid v0.2.6
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:18.6722630Z    Compiling bevy_platform v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:18.6824480Z    Compiling derive_more-impl v2.1.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:18.8873670Z    Compiling encase v0.12.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:19.1490240Z    Compiling smol_str v0.2.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:19.4053680Z    Compiling thread_local v1.1.10
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:19.6814940Z    Compiling erased-serde v0.4.10
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:20.0249070Z    Compiling foldhash v0.1.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:20.2614900Z    Compiling hashbrown v0.15.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:21.0788790Z    Compiling glam v0.32.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:21.2625800Z    Compiling atomic-waker v1.1.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:21.3684990Z    Compiling slab v0.4.12
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:21.5750660Z    Compiling fixedbitset v0.5.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:21.9094300Z    Compiling derive_more v2.1.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:22.0151540Z    Compiling async-task v4.7.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:22.0462030Z    Compiling disqualified v1.0.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:22.2382460Z    Compiling bevy_utils v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:22.2487910Z    Compiling petgraph v0.8.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:22.9154940Z    Compiling slotmap v1.1.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:23.1768610Z    Compiling bevy_reflect_derive v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:25.1790630Z    Compiling assert_type_match v0.1.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:25.7902910Z    Compiling variadics_please v1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:25.9938750Z    Compiling inventory v0.3.24
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:26.0996050Z    Compiling bevy_ptr v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:26.2937500Z    Compiling zerocopy v0.8.56
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:26.3145710Z    Compiling downcast-rs v2.0.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:26.5583210Z    Compiling bevy_ecs_macro_logic v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:26.8354820Z    Compiling nix v0.31.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:27.1943790Z    Compiling zerocopy-derive v0.8.56
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:27.2863890Z    Compiling memchr v2.8.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:28.6498240Z    Compiling async-executor v1.14.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:29.3377030Z    Compiling dispatch2 v0.3.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:30.0014930Z    Compiling crossbeam-queue v0.3.13
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:30.2112120Z    Compiling nonmax v0.5.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:30.6098090Z    Compiling bevy_reflect v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:30.9572660Z    Compiling bevy_tasks v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:34.0146930Z    Compiling bevy_ecs_macros v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:34.1786900Z    Compiling bumpalo v3.20.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:34.5009540Z    Compiling ctrlc v3.5.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:34.6805960Z    Compiling bevy_derive v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:35.2610930Z    Compiling tracing-core v0.1.36
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:36.0748640Z    Compiling half v2.7.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:36.1786790Z    Compiling tracing-attributes v0.1.31
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:36.6959320Z    Compiling either v1.18.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:36.9034320Z    Compiling objc2-io-kit v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:37.3281370Z    Compiling tracing v0.1.44
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:37.5682630Z    Compiling shlex v2.0.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:37.5734790Z    Compiling rustix v1.1.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:37.6903310Z    Compiling find-msvc-tools v0.1.11
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:37.9146120Z    Compiling cc v1.4.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:38.0859870Z    Compiling crossbeam-channel v0.5.16
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:38.6245200Z    Compiling errno v0.3.14
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:38.7313980Z    Compiling simd-adler32 v0.3.10
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:39.2049500Z    Compiling blake3 v1.8.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:39.5080800Z    Compiling itertools v0.14.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:41.2423630Z    Compiling bevy_ecs v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:42.3599760Z    Compiling piper v0.2.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:42.6197880Z    Compiling rand_distr v0.6.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:43.2263140Z    Compiling async-io v2.6.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:43.5611530Z    Compiling adler2 v2.0.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:43.6790890Z    Compiling crc32fast v1.5.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:44.1867520Z    Compiling bevy_math v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:55.9619940Z    Compiling blocking v1.7.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:38:56.3507940Z    Compiling polling v3.11.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:01.7595940Z    Compiling bevy_app v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:05.7098620Z    Compiling bevy_time v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:06.7270060Z    Compiling sysinfo v0.38.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:07.5588830Z    Compiling ron v0.12.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:10.9624310Z    Compiling async-lock v3.4.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:11.4987800Z    Compiling futures-macro v0.3.34
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:11.6513960Z    Compiling futures-task v0.3.34
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:11.7704400Z    Compiling const-fnv1a-hash v1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:11.8474710Z    Compiling constant_time_eq v0.4.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:12.2260190Z    Compiling futures-util v0.3.34
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:12.4426340Z    Compiling bevy_diagnostic v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:13.6764310Z    Compiling async-fs v2.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:15.3473140Z    Compiling miniz_oxide v0.9.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:15.3686410Z    Compiling stackfuture v0.3.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:15.4619220Z    Compiling async-broadcast v0.7.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:15.6681040Z    Compiling bevy_asset_macros v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:16.2064270Z    Compiling euclid v0.22.14
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:16.3442540Z    Compiling synstructure v0.13.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:16.8679310Z    Compiling atomicow v1.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:16.8827230Z    Compiling flate2 v1.1.10
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:16.9624550Z    Compiling bevy_asset v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:17.2169640Z    Compiling zerofrom-derive v0.1.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:17.4507140Z    Compiling aho-corasick v1.1.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:18.2408370Z    Compiling zune-core v0.5.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:18.4771010Z    Compiling regex-syntax v0.8.11
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:20.0377050Z    Compiling zune-jpeg v0.5.15
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:21.1437920Z    Compiling regex-automata v0.4.18
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:23.0179980Z    Compiling zerofrom v0.1.8
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:23.1277260Z    Compiling yoke-derive v0.8.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:24.0951420Z    Compiling miniz_oxide v0.8.9
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:25.1221870Z    Compiling fdeflate v0.3.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:25.7154860Z    Compiling fax v0.2.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:26.0547910Z    Compiling quick-error v2.0.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:26.1489600Z    Compiling stable_deref_trait v1.2.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:26.2323890Z    Compiling pxfm v0.1.30
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:30.8109240Z    Compiling weezl v0.1.12
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:31.3983330Z    Compiling tiff v0.11.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:31.6110880Z    Compiling moxcms v0.8.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:33.7243200Z    Compiling yoke v0.8.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:33.9339760Z    Compiling png v0.18.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:35.7575800Z    Compiling byteorder-lite v0.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:36.0599060Z    Compiling const_soft_float v0.1.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:36.5864020Z    Compiling constgebra v0.1.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:36.7657010Z    Compiling image v0.25.10
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:39.7955410Z    Compiling bevy_color v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:42.4590910Z    Compiling zerovec-derive v0.11.6
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:43.5831300Z    Compiling twox-hash v2.1.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:43.7530260Z    Compiling svg_fmt v0.4.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:44.0093100Z    Compiling guillotiere v0.6.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:44.1574200Z    Compiling ruzstd v0.8.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:44.5959110Z    Compiling zerovec v0.11.8
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:45.6449060Z    Compiling hexasphere v18.0.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:46.0118470Z    Compiling bevy_transform v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:46.1967960Z    Compiling bevy_encase_derive v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:46.6361870Z    Compiling ktx2 v0.5.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:47.6263250Z    Compiling displaydoc v0.2.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:48.3166530Z    Compiling rectangle-pack v0.4.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:48.8623340Z    Compiling lazy_static v1.5.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:48.9505100Z    Compiling bevy_mikktspace v1.0.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:49.4674440Z    Compiling bevy_mesh v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:54.6750920Z    Compiling bevy_image v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:39:58.1713930Z    Compiling bevy_input v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:12.3063240Z    Compiling writeable v0.6.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:12.6871340Z    Compiling sharded-slab v0.1.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:13.3156880Z    Compiling matchers v0.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:13.4791970Z    Compiling tracing-log v0.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:13.7380520Z    Compiling nu-ansi-term v0.50.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:14.0937050Z    Compiling termcolor v1.4.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:14.4620860Z    Compiling unicode-width v0.2.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:14.6972430Z    Compiling tracing-subscriber v0.3.23
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:16.4364680Z    Compiling bevy_window v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:18.8337690Z    Compiling tinystr v0.8.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:19.0774850Z    Compiling objc2-foundation v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:21.5208330Z    Compiling naga v29.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:22.1913900Z    Compiling bit-vec v0.9.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:22.5922580Z    Compiling litemap v0.8.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:22.8026010Z    Compiling icu_locale_core v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:24.9979020Z    Compiling bit-set v0.9.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:25.1719000Z    Compiling bevy_camera v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:26.5844930Z    Compiling bevy_log v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:28.0801470Z    Compiling codespan-reporting v0.13.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:28.9939620Z    Compiling potential_utf v0.1.6
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:29.1310190Z    Compiling zerotrie v0.2.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:30.3441230Z    Compiling hexf-parse v0.2.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:30.4817830Z    Compiling rustc-hash v1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:48.7576570Z    Compiling icu_provider v2.3.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:49.8790000Z    Compiling parking_lot_core v0.9.12
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:50.2177310Z    Compiling utf8_iter v1.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:50.3650200Z    Compiling icu_collections v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:50.9707440Z    Compiling scopeguard v1.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:51.0885870Z    Compiling icu_properties_data v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:51.3641290Z    Compiling lock_api v0.4.14
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:51.9397610Z    Compiling wgpu-naga-bridge v29.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:52.1753540Z    Compiling icu_normalizer_data v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:52.3864810Z    Compiling parking_lot v0.12.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:53.1278620Z    Compiling objc2-metal v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:57.3705610Z    Compiling linebender_resource_handle v0.1.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:57.5882890Z    Compiling profiling v1.0.18
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:57.7079530Z    Compiling objc2-quartz-core v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:57.9262090Z    Compiling icu_properties v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:58.5142520Z    Compiling font-types v0.12.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:40:59.1801100Z    Compiling wgpu-hal v29.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:00.1174820Z    Compiling read-fonts v0.41.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:00.1365310Z    Compiling icu_normalizer v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:01.6062520Z    Compiling raw-window-metal v1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:02.0523800Z    Compiling codespan-reporting v0.12.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:02.3938500Z    Compiling regex v1.13.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:03.7315750Z    Compiling font-types v0.11.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:04.1733750Z    Compiling icu_locale_fallback_data v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:04.2309700Z    Compiling data-encoding v2.11.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:04.6661250Z    Compiling read-fonts v0.39.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:06.3643860Z    Compiling naga_oil v0.22.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:18.1318130Z    Compiling wgpu-core v29.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:18.5008340Z    Compiling litrs v1.0.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:18.9458010Z    Compiling icu_segmenter_data v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:19.2069370Z    Compiling document-features v0.2.12
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:19.6677740Z    Compiling wgpu-core-deps-apple v29.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:19.7528540Z    Compiling skrifa v0.44.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:19.7809030Z    Compiling bevy_shader v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:20.2778740Z    Compiling bevy_material_macros v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:20.6709920Z    Compiling bevy_gizmos_macros v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:20.7649840Z    Compiling wgpu v29.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:21.0494990Z    Compiling enumn v0.1.14
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:21.4746600Z    Compiling objc-sys v0.3.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:21.4945400Z    Compiling accesskit v0.24.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:21.8144020Z    Compiling bevy_gizmos v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:22.9798380Z    Compiling bevy_material v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:24.2828420Z    Compiling icu_locale_fallback v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:30.4302830Z    Compiling core_maths v0.1.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:30.5367050Z    Compiling memmap2 v0.9.11
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:30.7402190Z    Compiling static_assertions v1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:30.8310050Z    Compiling parlance v0.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:31.3968530Z    Compiling fontique v0.9.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:40.4805230Z    Compiling harfrust v0.6.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:40.7266910Z    Compiling icu_segmenter v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:41.8843440Z    Compiling bevy_light v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:46.1882350Z    Compiling skrifa v0.42.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:50.6466990Z    Compiling parley_data v0.9.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:50.7794780Z    Compiling bevy_picking v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:56.9850170Z    Compiling offset-allocator v0.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:57.1680680Z    Compiling bevy_render_macros v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:58.4808580Z    Compiling zeno v0.3.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:59.1632360Z    Compiling yazi v0.2.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:41:59.8860940Z    Compiling weak-table v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:00.4083590Z    Compiling bevy_render v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:15.1558660Z    Compiling swash v0.2.10
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:20.1470060Z    Compiling parley v0.9.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:22.0995690Z    Compiling objc2 v0.5.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:23.2503340Z    Compiling bevy_clipboard v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:23.9305710Z    Compiling zmij v1.0.23
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:24.3330490Z    Compiling sys-locale v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:24.4652660Z    Compiling bevy_text v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:26.5856190Z    Compiling block2 v0.5.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:26.8789210Z    Compiling radsort v0.1.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:27.1621140Z    Compiling core-foundation-sys v0.8.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:27.3804210Z    Compiling percent-encoding v2.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:27.5839040Z    Compiling serde_json v1.0.151
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:27.8529100Z    Compiling dispatch v0.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:28.0399490Z    Compiling objc2-foundation v0.2.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:32.7687570Z    Compiling bevy_sprite v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:53.3696550Z    Compiling bevy_core_pipeline v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:54.9062350Z    Compiling core-foundation v0.9.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:55.6173310Z    Compiling foreign-types-macros v0.2.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:56.3249510Z    Compiling bitflags v1.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:56.4094970Z    Compiling itoa v1.0.18
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:56.6088180Z    Compiling foreign-types-shared v0.3.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:56.6935280Z    Compiling inflections v1.1.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:56.9044480Z    Compiling gltf-derive v1.4.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:57.2947040Z    Compiling foreign-types v0.5.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:59.3186640Z    Compiling core-graphics-types v0.1.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:42:59.4218870Z    Compiling objc2-app-kit v0.2.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:04.4675660Z    Compiling bevy_input_focus v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:14.3238080Z    Compiling bevy_a11y v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:17.2097440Z    Compiling polycool v0.4.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:17.8779190Z    Compiling winit v0.30.13
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:18.3945290Z    Compiling grid v1.0.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:18.6190290Z    Compiling taffy v0.10.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:20.5112420Z    Compiling kurbo v0.13.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:22.4984850Z    Compiling core-graphics v0.23.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:23.0037560Z    Compiling gltf-json v1.4.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:48.0722200Z    Compiling accesskit_consumer v0.38.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:51.0353440Z    Compiling bevy_animation_macros v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:51.7239640Z    Compiling color v0.3.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:52.2940800Z    Compiling cursor-icon v1.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:52.4410950Z    Compiling dpi v0.1.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:52.6198150Z    Compiling byteorder v1.5.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:52.8864660Z    Compiling gltf v1.4.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:57.1564210Z    Compiling peniko v0.6.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:43:57.5816240Z    Compiling bevy_animation v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:09.3412940Z    Compiling accesskit_macos v0.26.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:11.5794850Z    Compiling bevy_ui v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:14.2190630Z    Compiling bevy_sprite_render v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:25.2176130Z    Compiling bevy_world_serialization v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:43.4752950Z    Compiling guillotiere v0.7.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:43.9859350Z    Compiling objc2-core-graphics v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:45.3543390Z    Compiling ahash v0.8.12
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:45.8402890Z    Compiling base64 v0.22.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:46.2290260Z    Compiling fearless_simd v0.4.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:49.3486310Z    Compiling vec_map v0.8.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:50.0173330Z    Compiling proc-macro2 v0.4.30
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:50.3542900Z    Compiling unicode-general-category v1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:50.7784070Z    Compiling gilrs v0.11.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:51.6247360Z    Compiling csv-core v0.1.13
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:51.8366440Z    Compiling gilrs-core v0.6.8
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:52.9120910Z    Compiling vello_common v0.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:44:55.1603730Z    Compiling bevy_gltf v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:25.2880280Z    Compiling objc2-app-kit v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:27.4106280Z    Compiling accesskit_winit v0.32.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:28.8979340Z    Compiling idna_adapter v1.2.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:29.0645400Z    Compiling approx v0.5.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:29.2004220Z    Compiling emath v0.36.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:29.8979890Z    Compiling fnv v1.0.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:30.0001030Z    Compiling unicode-xid v0.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:30.0108300Z    Compiling ryu v1.0.23
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:30.1877810Z    Compiling csv v1.4.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:30.8059850Z    Compiling ecolor v0.36.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:31.1763720Z    Compiling bevy_winit v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:33.1433270Z    Compiling idna v1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:34.6299540Z    Compiling bevy_pbr v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:34.8546090Z    Compiling vello_cpu v0.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:42.9856330Z    Compiling bevy_ui_render v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:47.0191130Z    Compiling form_urlencoded v1.2.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:47.2755780Z    Compiling harfrust v0.12.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:58.3663780Z    Compiling bevy_scene_macros v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:45:59.7052180Z    Compiling bevy_state_macros v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:46:00.2077260Z    Compiling matrixmultiply v0.3.11
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:46:01.3035530Z    Compiling nohash-hasher v0.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:46:01.4121680Z    Compiling epaint_default_fonts v0.36.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:46:01.5367810Z    Compiling self_cell v1.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:46:01.6209760Z    Compiling epaint v0.36.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:46:09.6794690Z    Compiling bevy_state v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:46:10.8433570Z    Compiling bevy_scene v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:46:18.5128650Z    Compiling url v2.5.8
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:46:20.7412630Z    Compiling bevy_gilrs v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:46:22.0170380Z    Compiling dunbrack v0.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:46:22.6671500Z    Compiling quote v0.6.13
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:46:22.8333780Z    Compiling bevy_ui_widgets v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:46:23.6480980Z    Compiling bevy_anti_alias v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:46:49.3600660Z    Compiling bevy_post_process v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:47:05.0989520Z    Compiling itertools v0.15.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:47:07.7568690Z    Compiling rawpointer v0.2.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:47:07.8622990Z    Compiling ttf-parser v0.25.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:47:11.2630780Z    Compiling anyhow v1.0.104
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:47:11.5681080Z    Compiling rfd v0.17.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:47:11.9089070Z    Compiling owned_ttf_parser v0.25.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:47:13.1841700Z    Compiling egui v0.36.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:47:38.1378240Z    Compiling bevy_gizmos_render v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:47:51.3866220Z    Compiling bevy_internal v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:47:53.1200640Z    Compiling doc-cfg v0.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:47:58.0618540Z    Compiling webbrowser v1.2.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:47:58.4106330Z    Compiling arboard v3.6.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:48:02.8108280Z    Compiling num-integer v0.1.47
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:48:03.3478610Z    Compiling num-complex v0.4.6
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:48:03.8039930Z    Compiling ab_glyph_rasterizer v0.1.10
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:48:04.0003940Z    Compiling ab_glyph v0.2.32
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:48:04.8476000Z    Compiling ndarray v0.15.6
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:48:09.0080700Z    Compiling bevy_egui v0.42.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:48:39.0060900Z    Compiling pdbtbx v0.12.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:48:45.8112400Z    Compiling bevy v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T14:51:07.0585330Z    Compiling Beavyr v0.9.0 (/Users/runner/work/Beavyr/Beavyr)
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:34.9923110Z     Finished `release` profile [optimized] target(s) in 23m 44s
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:36.9846450Z    Compiling serde_core v1.0.229
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:36.9991660Z    Compiling bytemuck v1.25.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:37.0006580Z    Compiling serde v1.0.229
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:37.0971590Z    Compiling cfg-if v1.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:37.2144700Z    Compiling libc v0.2.189
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:37.8692740Z    Compiling libm v0.2.16
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:38.5411050Z    Compiling objc2-encode v4.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:39.0517870Z    Compiling foldhash v0.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:39.2938830Z    Compiling pin-project-lite v0.2.17
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:39.3795280Z    Compiling log v0.4.34
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:39.4513320Z    Compiling objc2 v0.6.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:39.6363250Z    Compiling equivalent v1.0.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:39.7269270Z    Compiling hashbrown v0.17.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:40.5489330Z    Compiling bitflags v2.13.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:40.6957310Z    Compiling smallvec v1.16.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:40.9201510Z    Compiling thiserror v2.0.20
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:40.9838830Z    Compiling arrayvec v0.7.8
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:41.1615980Z    Compiling num-traits v0.2.19
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:41.1984030Z    Compiling hashbrown v0.16.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:41.2739330Z    Compiling parking v2.2.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:41.4504820Z    Compiling crossbeam-utils v0.8.22
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:41.4684960Z    Compiling futures-core v0.3.34
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:42.0400300Z    Compiling indexmap v2.14.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:42.1816830Z    Compiling once_cell v1.21.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:42.2196880Z    Compiling getrandom v0.4.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:42.2374460Z    Compiling block2 v0.6.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:42.4087840Z    Compiling fastrand v2.5.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:42.6281740Z    Compiling raw-window-handle v0.6.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:42.7012080Z    Compiling futures-io v0.3.34
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:42.8368640Z    Compiling event-listener v5.4.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:42.9605550Z    Compiling uuid v1.26.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:42.9737390Z    Compiling futures-lite v2.6.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:43.1310760Z    Compiling event-listener-strategy v0.5.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:43.3073540Z    Compiling concurrent-queue v2.5.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:43.5258850Z    Compiling wgpu-types v29.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:43.5354010Z    Compiling objc2-core-foundation v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:44.0015300Z    Compiling typewit v1.15.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:44.2807180Z    Compiling typeid v1.0.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:44.3654330Z    Compiling const_panic v0.2.17
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:46.3488500Z    Compiling async-channel v2.5.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:46.6601390Z    Compiling rand_core v0.10.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:46.8730270Z    Compiling rand v0.10.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:46.9105390Z    Compiling spin v0.10.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:47.1567140Z    Compiling bevy_platform v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:47.4257240Z    Compiling encase v0.12.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:47.7220740Z    Compiling smol_str v0.2.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:47.7799500Z    Compiling thread_local v1.1.10
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:48.0314460Z    Compiling foldhash v0.1.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:48.0459010Z    Compiling erased-serde v0.4.10
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:48.1211720Z    Compiling glam v0.32.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:48.2215340Z    Compiling hashbrown v0.15.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:48.9297250Z    Compiling derive_more v2.1.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:49.0487360Z    Compiling async-task v4.7.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:49.3101030Z    Compiling atomic-waker v1.1.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:49.4151440Z    Compiling slab v0.4.12
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:49.6193240Z    Compiling fixedbitset v0.5.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:50.0201610Z    Compiling disqualified v1.0.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:50.2223480Z    Compiling bevy_utils v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:50.4425600Z    Compiling petgraph v0.8.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:51.7673250Z    Compiling inventory v0.3.24
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:51.8979480Z    Compiling downcast-rs v2.0.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:51.9870440Z    Compiling bevy_ptr v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:52.1206570Z    Compiling zerocopy v0.8.56
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:52.1861400Z    Compiling slotmap v1.1.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:52.3676210Z    Compiling memchr v2.8.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:53.5500090Z    Compiling nix v0.31.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:54.1631850Z    Compiling async-executor v1.14.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:54.6871410Z    Compiling dispatch2 v0.3.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:55.2329890Z    Compiling crossbeam-queue v0.3.13
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:55.4331320Z    Compiling nonmax v0.5.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:55.8542280Z    Compiling bevy_tasks v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:57.1029220Z    Compiling bevy_reflect v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:57.5898170Z    Compiling bumpalo v3.20.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:58.0014170Z    Compiling tracing-core v0.1.36
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:58.7421280Z    Compiling ctrlc v3.5.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:58.9330170Z    Compiling unicode-ident v1.0.24
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:59.0337770Z    Compiling half v2.7.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:59.0440820Z    Compiling either v1.18.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:59.3290190Z    Compiling tracing v0.1.44
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:59.6231500Z    Compiling objc2-io-kit v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:01:59.8579470Z    Compiling rustix v1.1.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:00.1278370Z    Compiling crossbeam-channel v0.5.16
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:00.4032470Z    Compiling errno v0.3.14
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:00.6215110Z    Compiling simd-adler32 v0.3.10
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:00.9222970Z    Compiling itertools v0.14.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:02.6861840Z    Compiling piper v0.2.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:02.9246030Z    Compiling rand_distr v0.6.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:03.6068400Z    Compiling adler2 v2.0.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:03.7324760Z    Compiling crc32fast v1.5.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:03.7965770Z    Compiling async-io v2.6.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:03.9313260Z    Compiling polling v3.11.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:04.0467200Z    Compiling blocking v1.7.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:04.3941700Z    Compiling blake3 v1.8.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:04.4512910Z    Compiling sysinfo v0.38.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:05.2708320Z    Compiling ron v0.12.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:06.0906830Z    Compiling bevy_ecs v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:08.4655560Z    Compiling bevy_math v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:23.4689760Z    Compiling async-lock v3.4.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:24.2904930Z    Compiling const-fnv1a-hash v1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:24.3877160Z    Compiling constant_time_eq v0.4.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:24.5603360Z    Compiling cpufeatures v0.3.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:24.6334670Z    Compiling futures-task v0.3.34
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:24.8127330Z    Compiling futures-util v0.3.34
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:27.4933800Z    Compiling bevy_app v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:32.3727870Z    Compiling bevy_time v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:33.0771490Z    Compiling async-fs v2.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:33.7963490Z    Compiling bevy_diagnostic v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:39.4858130Z    Compiling miniz_oxide v0.9.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:39.7031890Z    Compiling stackfuture v0.3.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:39.8158140Z    Compiling async-broadcast v0.7.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:40.0670820Z    Compiling euclid v0.22.14
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:40.6488350Z    Compiling atomicow v1.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:40.7619190Z    Compiling bevy_asset v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:40.8425450Z    Compiling flate2 v1.1.10
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:41.4253350Z    Compiling aho-corasick v1.1.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:44.9818830Z    Compiling zune-core v0.5.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:45.3236960Z    Compiling regex-syntax v0.8.11
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:47.5522660Z    Compiling regex-automata v0.4.18
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:51.5628880Z    Compiling zune-jpeg v0.5.15
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:52.8912400Z    Compiling zerofrom v0.1.8
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:53.0361240Z    Compiling miniz_oxide v0.8.9
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:54.1739970Z    Compiling fdeflate v0.3.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:54.9281730Z    Compiling quick-error v2.0.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:02:55.0489940Z    Compiling pxfm v0.1.30
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:00.1888170Z    Compiling weezl v0.1.12
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:00.9238900Z    Compiling stable_deref_trait v1.2.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:01.0187530Z    Compiling fax v0.2.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:01.4033420Z    Compiling tiff v0.11.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:02.0078360Z    Compiling yoke v0.8.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:02.2464850Z    Compiling moxcms v0.8.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:04.6139670Z    Compiling png v0.18.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:06.6348250Z    Compiling byteorder-lite v0.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:06.9672160Z    Compiling const_soft_float v0.1.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:07.4371150Z    Compiling constgebra v0.1.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:07.5922510Z    Compiling image v0.25.10
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:09.3107160Z    Compiling bevy_color v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:13.6866670Z    Compiling svg_fmt v0.4.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:13.9571820Z    Compiling twox-hash v2.1.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:14.1654270Z    Compiling ruzstd v0.8.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:16.8362720Z    Compiling guillotiere v0.6.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:17.0572390Z    Compiling zerovec v0.11.8
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:17.3935020Z    Compiling hexasphere v18.0.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:17.7786150Z    Compiling bevy_transform v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:18.2461770Z    Compiling ktx2 v0.5.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:19.0835720Z    Compiling lazy_static v1.5.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:19.1705970Z    Compiling rectangle-pack v0.4.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:19.8370470Z    Compiling bevy_mikktspace v1.0.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:20.5067230Z    Compiling bevy_mesh v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:29.1270560Z    Compiling bevy_image v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:31.9558450Z    Compiling bevy_input v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:45.1391860Z    Compiling writeable v0.6.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:45.7294800Z    Compiling sharded-slab v0.1.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:46.5624070Z    Compiling matchers v0.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:46.6987620Z    Compiling tracing-log v0.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:47.0223810Z    Compiling termcolor v1.4.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:47.4569350Z    Compiling nu-ansi-term v0.50.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:47.8739260Z    Compiling unicode-width v0.2.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:48.1403390Z    Compiling tracing-subscriber v0.3.23
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:50.9727000Z    Compiling bevy_window v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:52.8927100Z    Compiling tinystr v0.8.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:53.1245950Z    Compiling objc2-foundation v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:56.1737900Z    Compiling litemap v0.8.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:56.4204670Z    Compiling bit-vec v0.9.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:56.7199970Z    Compiling bit-set v0.9.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:56.9034100Z    Compiling icu_locale_core v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:03:58.9895820Z    Compiling bevy_camera v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:01.3144380Z    Compiling naga v29.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:01.3362490Z    Compiling bevy_log v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:03.1634660Z    Compiling codespan-reporting v0.13.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:04.1075090Z    Compiling potential_utf v0.1.6
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:04.3874910Z    Compiling zerotrie v0.2.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:06.3716460Z    Compiling hexf-parse v0.2.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:06.6651070Z    Compiling rustc-hash v1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:26.4126040Z    Compiling icu_provider v2.3.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:27.2633720Z    Compiling utf8_iter v1.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:27.4417130Z    Compiling icu_collections v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:28.0824890Z    Compiling parking_lot_core v0.9.12
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:28.1075410Z    Compiling scopeguard v1.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:28.2364230Z    Compiling icu_properties_data v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:28.2573010Z    Compiling lock_api v0.4.14
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:28.8724340Z    Compiling wgpu-naga-bridge v29.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:29.0573150Z    Compiling icu_normalizer_data v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:29.0775330Z    Compiling parking_lot v0.12.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:29.7348830Z    Compiling objc2-metal v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:34.2135590Z    Compiling linebender_resource_handle v0.1.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:34.3963920Z    Compiling profiling v1.0.18
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:34.4782320Z    Compiling objc2-quartz-core v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:34.8364160Z    Compiling icu_properties v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:35.2706170Z    Compiling font-types v0.12.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:35.9489390Z    Compiling wgpu-hal v29.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:35.9691450Z    Compiling read-fonts v0.41.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:36.5129020Z    Compiling icu_normalizer v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:36.5513700Z    Compiling raw-window-metal v1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:36.9219670Z    Compiling codespan-reporting v0.12.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:37.5504750Z    Compiling regex v1.13.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:37.8129380Z    Compiling font-types v0.11.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:38.2526570Z    Compiling data-encoding v2.11.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:38.4820960Z    Compiling icu_locale_fallback_data v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:38.4936730Z    Compiling read-fonts v0.39.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:40.1142060Z    Compiling naga_oil v0.22.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:54.9325000Z    Compiling icu_segmenter_data v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:54.9527430Z    Compiling wgpu-core v29.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:54.9728030Z    Compiling wgpu-core-deps-apple v29.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:55.0532600Z    Compiling skrifa v0.44.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:57.6844540Z    Compiling bevy_shader v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:58.5464760Z    Compiling objc-sys v0.3.5
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:58.5579370Z    Compiling accesskit v0.24.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:58.6103010Z    Compiling icu_locale_fallback v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:58.9266610Z    Compiling wgpu v29.0.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:04:58.9579500Z    Compiling bevy_material v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:00.4834530Z    Compiling bevy_gizmos v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:07.3915840Z    Compiling core_maths v0.1.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:07.5134390Z    Compiling memmap2 v0.9.11
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:07.7301880Z    Compiling static_assertions v1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:07.8139200Z    Compiling parlance v0.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:08.3710710Z    Compiling fontique v0.9.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:18.8924900Z    Compiling harfrust v0.6.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:21.0521760Z    Compiling icu_segmenter v2.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:22.6301320Z    Compiling bevy_light v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:24.4358880Z    Compiling skrifa v0.42.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:28.6317920Z    Compiling parley_data v0.9.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:28.8077680Z    Compiling bevy_picking v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:34.7613580Z    Compiling offset-allocator v0.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:35.0160430Z    Compiling yazi v0.2.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:35.6827080Z    Compiling weak-table v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:36.1129250Z    Compiling zeno v0.3.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:36.9124040Z    Compiling swash v0.2.10
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:45.3926120Z    Compiling bevy_render v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:56.4456100Z    Compiling parley v0.9.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:05:58.8467840Z    Compiling objc2 v0.5.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:00.6240600Z    Compiling bevy_clipboard v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:01.4509900Z    Compiling sys-locale v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:01.6027240Z    Compiling bevy_text v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:01.7381390Z    Compiling zmij v1.0.23
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:01.8527100Z    Compiling block2 v0.5.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:02.2822880Z    Compiling dispatch v0.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:02.5035560Z    Compiling radsort v0.1.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:02.8629940Z    Compiling core-foundation-sys v0.8.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:03.0683740Z    Compiling percent-encoding v2.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:03.2561550Z    Compiling serde_json v1.0.151
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:03.2664850Z    Compiling core-foundation v0.9.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:03.6401300Z    Compiling objc2-foundation v0.2.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:08.5660040Z    Compiling bevy_sprite v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:29.4051400Z    Compiling bitflags v1.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:29.5741100Z    Compiling foreign-types-shared v0.3.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:29.7190120Z    Compiling itoa v1.0.18
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:29.8752490Z    Compiling foreign-types v0.5.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:30.0952670Z    Compiling core-graphics-types v0.1.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:30.2192930Z    Compiling objc2-app-kit v0.2.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:31.8756750Z    Compiling bevy_input_focus v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:33.8078670Z    Compiling bevy_a11y v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:36.6930070Z    Compiling bevy_core_pipeline v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:40.7101450Z    Compiling polycool v0.4.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:41.3298980Z    Compiling grid v1.0.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:41.5420530Z    Compiling taffy v0.10.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:42.9252390Z    Compiling winit v0.30.13
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:42.9412610Z    Compiling kurbo v0.13.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:06:44.5321970Z    Compiling gltf-json v1.4.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:07:26.8011330Z    Compiling core-graphics v0.23.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:07:27.0391280Z    Compiling accesskit_consumer v0.38.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:07:27.3630620Z    Compiling color v0.3.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:07:27.5109700Z    Compiling dpi v0.1.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:07:27.6243760Z    Compiling cursor-icon v1.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:07:27.7117840Z    Compiling byteorder v1.5.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:07:27.8614050Z    Compiling gltf v1.4.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:07:27.9991960Z    Compiling peniko v0.6.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:07:28.8028260Z    Compiling accesskit_macos v0.26.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:07:30.8380980Z    Compiling bevy_animation v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:07:31.2421160Z    Compiling bevy_sprite_render v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:07:40.2791330Z    Compiling bevy_ui v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:07:53.4332980Z    Compiling bevy_world_serialization v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:09.3810060Z    Compiling guillotiere v0.7.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:09.6822560Z    Compiling objc2-core-graphics v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:10.1307130Z    Compiling base64 v0.22.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:10.4669920Z    Compiling fearless_simd v0.4.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:13.5117250Z    Compiling vec_map v0.8.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:13.6355330Z    Compiling gilrs v0.11.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:13.6528450Z    Compiling unicode-general-category v1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:14.0744480Z    Compiling gilrs-core v0.6.8
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:15.2282940Z    Compiling vello_common v0.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:18.1357120Z    Compiling bevy_gltf v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:37.0690700Z    Compiling ahash v0.8.12
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:37.1558820Z    Compiling objc2-app-kit v0.3.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:40.9883720Z    Compiling accesskit_winit v0.32.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:41.1602130Z    Compiling idna_adapter v1.2.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:41.3201110Z    Compiling approx v0.5.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:41.4463640Z    Compiling emath v0.36.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:42.1032990Z    Compiling fnv v1.0.7
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:43.2837380Z    Compiling ecolor v0.36.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:43.6744990Z    Compiling bevy_winit v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:44.1297680Z    Compiling idna v1.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:44.9232790Z    Compiling bevy_pbr v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:08:45.2095440Z    Compiling vello_cpu v0.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:09:00.1496510Z    Compiling bevy_ui_render v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:09:07.0112000Z    Compiling form_urlencoded v1.2.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:09:07.2858770Z    Compiling harfrust v0.12.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:09:15.4320850Z    Compiling nohash-hasher v0.2.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:09:15.5217980Z    Compiling epaint_default_fonts v0.36.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:09:15.6223590Z    Compiling self_cell v1.3.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:09:15.7069620Z    Compiling unicode-segmentation v1.13.3
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:09:16.1012810Z    Compiling epaint v0.36.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:09:22.8710840Z    Compiling matrixmultiply v0.3.11
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:09:23.0615090Z    Compiling bevy_state v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:09:23.8516400Z    Compiling bevy_scene v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:09:32.9795160Z    Compiling url v2.5.8
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:09:34.5040600Z    Compiling bevy_gilrs v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:09:36.2042700Z    Compiling bevy_ui_widgets v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:09:36.5163340Z    Compiling bevy_post_process v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:07.5402320Z    Compiling bevy_anti_alias v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:15.3820470Z    Compiling itertools v0.15.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:17.6767850Z    Compiling ttf-parser v0.25.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:20.4044110Z    Compiling rawpointer v0.2.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:21.6653460Z    Compiling anyhow v1.0.104
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:21.7698240Z    Compiling rfd v0.17.2
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:21.7801730Z    Compiling owned_ttf_parser v0.25.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:22.0286520Z    Compiling egui v0.36.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:26.7803210Z    Compiling bevy_gizmos_render v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:44.2319450Z    Compiling bevy_internal v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:45.9415350Z    Compiling dunbrack v0.1.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:53.2468030Z    Compiling webbrowser v1.2.4
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:53.5682190Z    Compiling arboard v3.6.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:57.3454850Z    Compiling num-integer v0.1.47
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:57.6790090Z    Compiling num-complex v0.4.6
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:58.0070340Z    Compiling ab_glyph_rasterizer v0.1.10
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:58.1367460Z    Compiling ab_glyph v0.2.32
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:10:58.9641050Z    Compiling ndarray v0.15.6
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:11:02.5597250Z    Compiling bevy_egui v0.42.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:11:28.7050140Z    Compiling pdbtbx v0.12.0
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:11:34.1837900Z    Compiling bevy v0.19.1
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:13:04.7556130Z    Compiling Beavyr v0.9.0 (/Users/runner/work/Beavyr/Beavyr)
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:20:39.9545240Z     Finished `release` profile [optimized] target(s) in 19m 04s
+macOS (.dmg)	Build for both Mac architectures	2026-12-25T15:20:44.6313670Z Architectures in the fat file: stage/beavyr are: x86_64 arm64 
+macOS (.dmg)	Build the app and the disk image	﻿2026-12-25T15:20:44.7654510Z ##[group]Run version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+macOS (.dmg)	Build the app and the disk image	2026-12-25T15:20:44.7656390Z [36;1mversion="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"[0m
+macOS (.dmg)	Build the app and the disk image	2026-12-25T15:20:44.7667560Z [36;1m./packaging/macos/build-app.sh "$version" stage/beavyr icons stage[0m
+macOS (.dmg)	Build the app and the disk image	2026-12-25T15:20:44.8168200Z shell: /bin/bash -e {0}
+macOS (.dmg)	Build the app and the disk image	2026-12-25T15:20:44.8187410Z ##[endgroup]
+macOS (.dmg)	Build the app and the disk image	2026-12-25T15:20:46.6704160Z stage/Beavyr.app: replacing existing signature
+macOS (.dmg)	Build the app and the disk image	2026-12-25T15:21:13.2953700Z created: /Users/runner/work/Beavyr/Beavyr/stage/beavyr-0.9.0-macos.dmg
+macOS (.dmg)	Build the app and the disk image	2026-12-25T15:21:13.3011410Z built stage/beavyr-0.9.0-macos.dmg
+macOS (.dmg)	Run actions/upload-artifact@v4	﻿2026-12-25T15:21:13.3437870Z ##[group]Run actions/upload-artifact@v4
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:13.3438400Z with:
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:13.3438740Z   name: beavyr-macos
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:13.3439030Z   path: stage/*.dmg
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:13.3439400Z   if-no-files-found: error
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:13.3439760Z   retention-days: 30
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:13.3440110Z   compression-level: 6
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:13.3440410Z   overwrite: false
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:13.3440790Z   include-hidden-files: false
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:13.3441210Z ##[endgroup]
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:14.1090810Z (node:57236) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:14.1099700Z (Use `node --trace-deprecation ...` to show where the warning was created)
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:14.1196990Z With the provided path, there will be 1 file uploaded
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:14.1200260Z Artifact name is valid!
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:14.1200710Z Root directory input is valid!
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:14.5534580Z Beginning upload of artifact content to blob storage
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:14.9868150Z (node:57236) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:16.0339390Z Uploaded bytes 8388608
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:16.1633330Z Uploaded bytes 16777216
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:16.3543580Z Uploaded bytes 25165824
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:16.3961200Z Uploaded bytes 33554432
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:16.6680460Z Uploaded bytes 41943040
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:16.9086090Z Uploaded bytes 50331648
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:16.9685850Z Uploaded bytes 58720256
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:17.2968180Z Uploaded bytes 67108864
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:17.4564040Z Uploaded bytes 75497472
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:17.9212600Z Uploaded bytes 83886080
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:18.0706310Z Uploaded bytes 92274688
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:18.1985270Z Uploaded bytes 93901744
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:18.2785100Z Finished uploading artifact content to blob storage!
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:18.2790060Z SHA256 digest of uploaded artifact zip is 1cb817cbc1d63298feb14f827882abd49352932d9c3cd4afd6bbe1b20a001555
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:18.2793230Z Finalizing artifact upload
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:18.6618060Z Artifact beavyr-macos.zip successfully finalized. Artifact ID 17857031017
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:18.6620090Z Artifact beavyr-macos has been successfully uploaded! Final size is 93901744 bytes. Artifact ID is 17857031017
+macOS (.dmg)	Run actions/upload-artifact@v4	2026-12-25T15:21:18.6637900Z Artifact download URL: https://github.com/peter88szabo/Beavyr/actions/runs/51799570410/artifacts/17857031017
+macOS (.dmg)	Post Cache the crate registry	﻿2026-12-25T15:21:18.8340010Z Post job cleanup.
+macOS (.dmg)	Post Cache the crate registry	2026-12-25T15:21:19.0313680Z Cache hit occurred on the primary key cargo-macos-1cd1009caa319680785663b8c5a11916b716cc678ec6a725765f258b1fe70fab, not saving cache.
+macOS (.dmg)	Post Cache the crate registry	2026-12-25T15:21:19.0314970Z (node:57466) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+macOS (.dmg)	Post Cache the crate registry	2026-12-25T15:21:19.0315770Z (Use `node --trace-deprecation ...` to show where the warning was created)
+macOS (.dmg)	Post Run actions/checkout@v4	﻿2026-12-25T15:21:19.0474800Z Post job cleanup.
+macOS (.dmg)	Post Run actions/checkout@v4	2026-12-25T15:21:19.1704350Z [command]/opt/homebrew/bin/git version
+macOS (.dmg)	Post Run actions/checkout@v4	2026-12-25T15:21:19.2078790Z git version 2.56.1
+macOS (.dmg)	Post Run actions/checkout@v4	2026-12-25T15:21:19.2119510Z Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/c3c8f0b6-8135-43d4-b646-2164b481c549/.gitconfig'
+macOS (.dmg)	Post Run actions/checkout@v4	2026-12-25T15:21:19.2134690Z Temporarily overriding HOME='/Users/runner/work/_temp/c3c8f0b6-8135-43d4-b646-2164b481c549' before making global git config changes
+macOS (.dmg)	Post Run actions/checkout@v4	2026-12-25T15:21:19.2137310Z Adding repository directory to the temporary git global config as a safe directory
+macOS (.dmg)	Post Run actions/checkout@v4	2026-12-25T15:21:19.2141100Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/Beavyr/Beavyr
+macOS (.dmg)	Post Run actions/checkout@v4	2026-12-25T15:21:19.2294520Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+macOS (.dmg)	Post Run actions/checkout@v4	2026-12-25T15:21:19.2378820Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+macOS (.dmg)	Post Run actions/checkout@v4	2026-12-25T15:21:19.6361350Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+macOS (.dmg)	Post Run actions/checkout@v4	2026-12-25T15:21:19.6435720Z http.https://github.com/.extraheader
+macOS (.dmg)	Post Run actions/checkout@v4	2026-12-25T15:21:19.6446720Z [command]/opt/homebrew/bin/git config --local --unset-all http.https://github.com/.extraheader
+macOS (.dmg)	Post Run actions/checkout@v4	2026-12-25T15:21:19.6561520Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+macOS (.dmg)	Post Run actions/checkout@v4	2026-12-25T15:21:19.7663870Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+macOS (.dmg)	Post Run actions/checkout@v4	2026-12-25T15:21:19.7738600Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+macOS (.dmg)	Complete job	﻿2026-12-25T15:21:19.8927680Z Cleaning up orphan processes
+macOS (.dmg)	Complete job	2026-12-25T15:21:23.6459290Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/cache@v4, actions/checkout@v4, actions/download-artifact@v4, actions/upload-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

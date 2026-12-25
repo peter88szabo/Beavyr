@@ -1,0 +1,6 @@
+/home/peter/DevCode/Beavyr/target/release-v090-dmg-extract/Beavyr.app/Contents/MacOS/beavyr: Mach-O universal binary with 2 architectures: [x86_64:\012- Mach-O 64-bit x86_64 executable, flags:<NOUNDEFS|DYLDLINK|TWOLEVEL|PIE|HAS_TLV_DESCRIPTORS>] [\012- arm64]
+CFBundleName = Beavyr
+CFBundleExecutable = beavyr
+CFBundleShortVersionString = 0.9.0
+CFBundleVersion = 0.9.0
+e5e1b842b25e5c9b1afd1cbfb78f349951f1fed74a793cd093f6a9927500a36e  /home/peter/DevCode/Beavyr/target/release-v090-dmg-extract/Beavyr.app/Contents/MacOS/beavyr

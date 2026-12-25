@@ -57,6 +57,11 @@ No status marked **PENDING** or **IN PROGRESS** may be read as resolved. The ind
 
 - [22 — Scan-plot point-to-structure selection](22_scan_plot_structure_loading.md): **RESOLVED within the requested main-viewer interaction scope** in `db2d6440467b97656fe49d229275e7fd189b11a6`. Clicking a plot point now loads its exact stored structure. Final suite: **1,924 passed, 0 failed, 63 ignored** out of **1,987 tests**.
 
+## Release recovery
+
+- [23 — v0.9.0 release and macOS runner recovery](23_v0_9_0_release_recovery.md): **RELEASED AND VERIFIED**. The existing tag was preserved, all four installers were published and checked, and the DMG contains `x86_64` and `arm64`. No source-code commit was required.
+- [24 — Safe release resume and future-tag publication](24_release_resume_automation.md): **IMPLEMENTED AND VERIFIED LOCALLY; NOT COMMITTED OR PUSHED**. Adds identified exact-tag recovery, paginated run selection, immutable release provenance, and an explicit 12-file publish manifest. All 32 checks and `actionlint` passed; historical `v0.9.0` correctly requires manual confirmation because its recorded target is `master`.
+
 ## Evidence and resource controls
 
 Final logs copied from `target/` are under [`evidence/`](evidence/). Current-run logs will be added only after their final result is known. Raw evidence is preserved byte-for-byte; it is not rewritten to satisfy whitespace checks.

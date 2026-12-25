@@ -1,0 +1,25 @@
+Running as unit: beavyr-resume-identity-evidence.scope; invocation ID: 0dcc1d7dd6524736a7b5edae41266cf1
+Resource cap: CPUs 0-3, CPUQuota=400%, MemoryMax=8000000000
+--- remote annotated tag and peeled commit ---
+5e30c461de30632f11fd405c7eebf85c8d81e73f	refs/tags/v0.9.0
+3c8a50db78671daf60b1ab42c12b8b4f11bb397c	refs/tags/v0.9.0^{}
+--- successful tagged run identity ---
+{"display_title":"Release","event":"workflow_dispatch","head_branch":"v0.9.0","head_sha":"3c8a50db78671daf60b1ab42c12b8b4f11bb397c","run_attempt":1}
+--- commits API peeled tag SHA ---
+3c8a50db78671daf60b1ab42c12b8b4f11bb397c
+--- exact missing-release result ---
+status=1
+release not found
+--- published asset names ---
+1024.png
+128.png
+16.png
+256.png
+32.png
+512.png
+64.png
+beavyr-0.9.0-1-x86_64.pkg.tar.zst
+beavyr_0.9.0_amd64.deb
+beavyr-0.9.0-macos.dmg
+beavyr-0.9.0-setup.exe
+beavyr.ico

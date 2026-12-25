@@ -1,0 +1,37 @@
+Running as unit: beavyr-verified-tests.scope; invocation ID: 6671c2a23a494d76a866db1d16994d99
+Resource cap: CPUs 0-3, CPUQuota=400%, MemoryMax=8000000000, BASH_COMPAT=3.2
+ok 1 - new tag dispatch is monitored and verified
+ok 2 - active run is reused without a duplicate dispatch
+ok 3 - active Mac-only run blocks a duplicate full dispatch
+ok 4 - same-named branch run is not mistaken for a tag run
+ok 5 - existing immutable-target release is idempotent and is not overwritten
+ok 6 - ambiguous existing-release target requires manual confirmation
+ok 7 - local lock contention refuses a concurrent dispatch
+ok 8 - release lookup errors never trigger a dispatch
+ok 9 - ambiguous HTTP 404 never authorizes a dispatch
+ok 10 - older tagged workflow is manual-only
+ok 11 - marked but byte-different tagged workflow is manual-only
+ok 12 - failed run returns nonzero and gives log guidance
+ok 13 - successful build without publication fails closed
+ok 14 - completed successful run is not duplicated when release is missing
+ok 15 - unknown completed-run state never triggers a retry
+ok 16 - mixed active and completed compatible runs are ambiguous
+ok 17 - active run beyond the first 50 inventory entries is reused
+ok 18 - new token is found beyond the first 50 inventory entries
+ok 19 - failed run can be retried as a new exact-tag run
+ok 20 - stale run registration is never watched as a new build
+ok 21 - registration rejects the right token with the wrong event
+ok 22 - existing release with a missing installer is rejected
+ok 23 - draft release is not accepted as published
+ok 24 - duplicate installer asset is rejected after a run
+ok 25 - valid plus zero-byte duplicate installer is rejected
+ok 26 - zero-byte installer is rejected after a run
+ok 27 - unexpected non-icon release asset is rejected
+ok 28 - explicitly allowlisted icon assets remain valid
+ok 29 - existing-tag guidance points to safe recovery
+ok 30 - workflow publication and recovery identity guards are present
+Validated exact 12-file manifest and rejected 3 invalid file sets
+ok 31 - workflow file-set validator accepts only the explicit release manifest
+ok 32 - release.sh passes bash syntax validation
+1..32
+All release recovery tests passed; GitHub was mocked.

@@ -1,0 +1,7 @@
+Scope command line contains environment variable, which is not expanded by default for now, but will be expanded by default in the future. Use --expand-environment=yes/no to explicitly control it as needed.
+Running as unit: beavyr-verified-syntax.scope; invocation ID: dc8969dee76046e0be4a2afa2921ef89
+Resource cap: CPUs 0-3, CPUQuota=400%, MemoryMax=8000000000
+YAML parsed: icons, linux, arch, windows, macos, macos_fallback, release
+macOS runners: macos-26-intel / macos-26
+Run-name identity, exact-tag publish guard, tag-move check, and no-clobber checks passed
+Scoped whitespace checks passed
