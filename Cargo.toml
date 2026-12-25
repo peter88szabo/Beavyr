@@ -2,6 +2,7 @@
 name = "Beavyr"
 version = "0.9.0"
 edition = "2021"
+license = "GPL-3.0-only"
 
 [features]
 # `dev` keeps Bevy's dynamic linking on for fast incremental builds.

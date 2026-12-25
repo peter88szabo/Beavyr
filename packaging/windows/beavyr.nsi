@@ -26,7 +26,7 @@ VIAddVersionKey "ProductName"     "Beavyr"
 VIAddVersionKey "FileDescription" "Molecular viewer and quantum-chemistry front-end"
 VIAddVersionKey "FileVersion"     "${VERSION}"
 VIAddVersionKey "ProductVersion"  "${VERSION}"
-VIAddVersionKey "LegalCopyright"  "GPL-3.0-or-later"
+VIAddVersionKey "LegalCopyright"  "GPL-3.0-only"
 
 !define MUI_ABORTWARNING
 !define MUI_ICON "beavyr.ico"

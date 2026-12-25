@@ -5,12 +5,11 @@
   <developer id="be.kuleuven">
     <name>Peter Szabo</name>
   </developer>
-  <!-- Add the project homepage here once it has one:
-       <url type="homepage">https://...</url> -->
+  <url type="homepage">https://github.com/peter88szabo/Beavyr</url>
   <name>Beavyr</name>
   <summary>Molecular viewer and quantum-chemistry front-end</summary>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>GPL-3.0-or-later</project_license>
+  <project_license>GPL-3.0-only</project_license>
   <description>
     <p>
       Beavyr displays molecules and trajectories at interactive frame rates,

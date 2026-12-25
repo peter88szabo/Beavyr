@@ -1,5 +1,4 @@
 /target
-/examples
 
 # Editor swap files
 *.swp
@@ -34,6 +33,10 @@ slurm-*.out
 
 # Scratch
 continue.txt
+
+# Python bytecode caches
+__pycache__/
+*.py[cod]
 
 # LibreOffice/OpenOffice lock files
 .~lock.*#

@@ -17,7 +17,7 @@ pkgrel=1
 pkgdesc="Molecular viewer and quantum-chemistry front-end"
 arch=('x86_64')
 url="https://github.com/pszabo/beavyr"
-license=('MPL2')
+license=('GPL3')
 
 # System libraries linked by the viewer; Bevy audio support is disabled.
 depends=('libcap' 'systemd-libs')
