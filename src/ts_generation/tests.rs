@@ -159,6 +159,45 @@ impl Objective for DoubleWell {
     }
 }
 
+struct SpectatorSurface;
+
+impl Objective for SpectatorSurface {
+    fn energy(&mut self, x: &[f64]) -> Result<f64> {
+        let distance = |offset: usize| {
+            (0..3)
+                .map(|axis| (x[offset + axis] - x[axis]).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        };
+        Ok(((distance(3) - 3.0).powi(2) - 1.0).powi(2) + (distance(6) - 2.5).powi(2))
+    }
+
+    fn gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<()> {
+        let mut trial = x.to_vec();
+        for i in 0..x.len() {
+            trial[i] = x[i] + 1.0e-5;
+            let plus = self.energy(&trial)?;
+            trial[i] = x[i] - 1.0e-5;
+            let minus = self.energy(&trial)?;
+            trial[i] = x[i];
+            grad[i] = (plus - minus) / 2.0e-5;
+        }
+        Ok(())
+    }
+}
+
+fn spectator_endpoints() -> (Endpoint, Endpoint) {
+    let (mut reactant, mut product) = endpoints();
+    for endpoint in [&mut reactant, &mut product] {
+        endpoint.atoms[0] = "C".into();
+        endpoint.atoms.push("H".into());
+        endpoint
+            .positions
+            .push(Vec3::Y * 2.0 * BOHR_TO_ANGSTROM as f32);
+    }
+    (reactant, product)
+}
+
 fn run_model(algorithm: Algorithm, directory: &Path) -> GenerationOutput {
     let (reactant, product) = endpoints();
     let mut parameters = Parameters {
@@ -261,6 +300,13 @@ fn neb_xyz_is_the_complete_relaxed_trajectory_with_the_peak_selected() {
     let output = run_model(Algorithm::PoorMansNeb, &scratch.0);
     assert_eq!(output.frames.len(), 5);
     assert_eq!(output.guess.points.len(), 5);
+    assert_eq!(output.guess.selected_image, Some(2));
+    let selected = output
+        .path_xyz
+        .lines()
+        .find(|line| line.contains("selected=true"))
+        .unwrap();
+    assert!(selected.contains("image=2 "), "{selected}");
     assert_eq!(parse_multi_xyz(&output.guess_xyz).unwrap().len(), 1);
     for (index, frame) in output.frames.iter().enumerate() {
         let distance = frame.pos[0].distance(frame.pos[1]) as f64 / BOHR_TO_ANGSTROM;
@@ -418,38 +464,7 @@ fn fully_constrained_bond_is_fitted_before_its_energy_is_evaluated() {
 
 #[test]
 fn neb_relaxes_the_unconstrained_bond_in_each_interior_image() {
-    struct Surface;
-    impl Objective for Surface {
-        fn energy(&mut self, x: &[f64]) -> Result<f64> {
-            let distance = |offset: usize| {
-                (0..3)
-                    .map(|axis| (x[offset + axis] - x[axis]).powi(2))
-                    .sum::<f64>()
-                    .sqrt()
-            };
-            Ok(((distance(3) - 3.0).powi(2) - 1.0).powi(2) + (distance(6) - 2.5).powi(2))
-        }
-        fn gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<()> {
-            let mut trial = x.to_vec();
-            for i in 0..x.len() {
-                trial[i] = x[i] + 1.0e-5;
-                let plus = self.energy(&trial)?;
-                trial[i] = x[i] - 1.0e-5;
-                let minus = self.energy(&trial)?;
-                trial[i] = x[i];
-                grad[i] = (plus - minus) / 2.0e-5;
-            }
-            Ok(())
-        }
-    }
-    let (mut reactant, mut product) = endpoints();
-    for endpoint in [&mut reactant, &mut product] {
-        endpoint.atoms[0] = "C".into();
-        endpoint.atoms.push("H".into());
-        endpoint
-            .positions
-            .push(Vec3::Y * 2.0 * BOHR_TO_ANGSTROM as f32);
-    }
+    let (reactant, product) = spectator_endpoints();
     let parameters = Parameters {
         algorithm: Algorithm::PoorMansNeb,
         options: RdaOptions {
@@ -461,7 +476,7 @@ fn neb_relaxes_the_unconstrained_bond_in_each_interior_image() {
     };
     let scratch = Scratch::new();
     let output = generate(
-        &mut Surface,
+        &mut SpectatorSurface,
         &reactant,
         &product,
         parameters.rda_options(3).unwrap(),
@@ -482,6 +497,36 @@ fn neb_relaxes_the_unconstrained_bond_in_each_interior_image() {
             "image {index}: spectator {relaxed}"
         );
     }
+}
+
+#[test]
+fn neb_without_converged_interior_images_returns_no_ts_guess() {
+    let (reactant, product) = spectator_endpoints();
+    let parameters = Parameters {
+        algorithm: Algorithm::PoorMansNeb,
+        options: RdaOptions {
+            align: false,
+            poormans_neb_images: 3,
+            // One cycle leaves this interpolated image short of the strict
+            // step/gradient/residual convergence criteria.
+            poormans_neb_maxiter: 1,
+            ..Parameters::default().options
+        },
+        ..Default::default()
+    };
+    let scratch = Scratch::new();
+    let error = generate(
+        &mut SpectatorSurface,
+        &reactant,
+        &product,
+        parameters.rda_options(3).unwrap(),
+        Algorithm::PoorMansNeb,
+        "unconverged interior image".into(),
+        &scratch.0,
+    )
+    .err()
+    .expect("an unconverged interior image must not produce a TS guess");
+    assert!(error.to_string().contains("no converged interior image"));
 }
 
 #[cfg(unix)]

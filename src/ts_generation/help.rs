@@ -53,7 +53,7 @@ fn rda_options(ui: &mut egui::Ui) -> egui::CollapsingResponse<()> {
 
 fn contents(ui: &mut egui::Ui) {
     ui.heading("How to use TS Generation");
-    ui.label("Define reactant A, product B, and the motion that connects them. RDA generates a TS guess; Poor Man's NEB generates a constrained-relaxed path and selects its highest-energy interior image as the guess.");
+    ui.label("Define reactant A, product B, and the motion that connects them. RDA generates a TS guess; Poor Man's NEB generates a constrained-relaxed path and selects its highest-energy converged interior image as the guess. Unconverged images remain visible in the path but are excluded from selection.");
 
     heading(ui, "1. Prepare and store A and B");
     bullet(ui, "Load an XYZ file for each endpoint, or draw/pre-optimize a structure in the viewer and press Use current as A. Prepare the product and press Use current as B.");

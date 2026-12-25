@@ -109,8 +109,8 @@ pub(super) fn single_external_conformer(
         .map_err(|e| ConformerError::Search(e.to_string()))?;
     if !result.converged {
         return Err(ConformerError::Search(format!(
-            "{} single-conformer optimization did not converge",
-            settings.engine.label()
+            "{} single-conformer optimization did not converge after {} cycles: {}. No conformer population was assigned.",
+            settings.engine.label(), result.cycles, result.message
         )));
     }
     Ok(ConformerOutcome {
@@ -127,7 +127,7 @@ pub(super) fn single_external_conformer(
         structures_tried: 0,
         local_optimizations: 1,
         topology_changes: 0,
-        termination: "only one distinct minimum".into(),
+        termination: "only one distinct minimum found".into(),
         elapsed,
         workers,
         local_optimizer: LocalOptimizer::Cartesian,

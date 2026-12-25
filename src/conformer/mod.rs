@@ -46,6 +46,7 @@ use crate::optimizer::conformer_search::{
     ConformerSearchResult, LocalOptimizer, PreparedTorsion, TorsionKind,
 };
 use crate::optimizer::internal_coords::ConnectivityModel;
+use crate::optimizer::minimum_cartesian::CartesianMinimumOptions;
 
 /// Whichever engine the search was told to use, behind one type.
 ///
@@ -391,11 +392,10 @@ fn search_space(degrees_of_freedom: &[PreparedTorsion]) -> usize {
         .min(CEILING)
 }
 
-/// The result for a molecule that turns out to have exactly one minimum.
+/// The result when a search found only one distinct minimum.
 ///
-/// Reached when the search cannot assemble two distinct starting minima to breed from. The
-/// molecule is flexible on paper -- it has rotors or a ring -- but every trial geometry relaxes to
-/// the same place, so there is one conformer and this reports it rather than an error.
+/// Reached when the search cannot assemble two distinct starting minima to breed from. This is a
+/// property of the completed search, not proof that no other minimum exists.
 fn single_conformer(
     topology: &DreidingTopology,
     mol: &Molecule,
@@ -405,13 +405,42 @@ fn single_conformer(
     rotors: usize,
     rings: usize,
 ) -> Result<ConformerOutcome, ConformerError> {
+    single_conformer_with_options(
+        topology,
+        mol,
+        atoms,
+        elapsed,
+        workers,
+        rotors,
+        rings,
+        cleanup_options(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn single_conformer_with_options(
+    topology: &DreidingTopology,
+    mol: &Molecule,
+    atoms: &[String],
+    elapsed: Duration,
+    workers: usize,
+    rotors: usize,
+    rings: usize,
+    options: CartesianMinimumOptions,
+) -> Result<ConformerOutcome, ConformerError> {
     let start: Vec<f64> = mol
         .pos
         .iter()
         .flat_map(|p| [p.x as f64, p.y as f64, p.z as f64])
         .collect();
-    let (relaxed, _) = relax_angstrom(topology, &start, cleanup_options())
+    let (relaxed, relaxation) = relax_angstrom(topology, &start, options)
         .map_err(|e| ConformerError::Search(e.to_string()))?;
+    if !relaxation.converged {
+        return Err(ConformerError::Search(format!(
+            "DREIDING single-conformer optimization did not converge after {} cycles: {}. No conformer population was assigned.",
+            relaxation.cycles, relaxation.message
+        )));
+    }
 
     Ok(ConformerOutcome {
         conformers: vec![Conformer {
@@ -427,7 +456,7 @@ fn single_conformer(
         structures_tried: 0,
         local_optimizations: 1,
         topology_changes: 0,
-        termination: "only one distinct minimum".into(),
+        termination: "only one distinct minimum found".into(),
         elapsed,
         workers,
         local_optimizer: LocalOptimizer::Cartesian,
@@ -864,6 +893,29 @@ mod tests {
         H  2.8200  0.0500  0.0000\n\
         H  1.9600 -1.2100  0.8900\n\
         H  1.9600 -1.2100 -0.8900\n";
+
+    #[test]
+    fn single_conformer_fallback_rejects_nonconverged_relaxation() {
+        let butane = molecule(BUTANE);
+        let topology = DreidingTopology::build(&butane).unwrap();
+        let options = CartesianMinimumOptions {
+            max_cycles: 0,
+            ..cleanup_options()
+        };
+        let error = single_conformer_with_options(
+            &topology,
+            &butane,
+            &butane.atoms,
+            Duration::ZERO,
+            1,
+            1,
+            0,
+            options,
+        )
+        .unwrap_err();
+        assert!(matches!(error, ConformerError::Search(_)));
+        assert!(error.to_string().contains("did not converge"));
+    }
 
     #[test]
     fn a_rigid_molecule_is_reported_not_searched() {

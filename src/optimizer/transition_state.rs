@@ -1929,16 +1929,28 @@ pub fn optimize_transition_state<O: Objective>(
                 result_negative_modes = Some(count_negative_modes(&hess_eval)?);
                 result_hessian = Some(hess_x);
             }
+            // A pre-step RFO mode count is not verification at trial_x.
+            // Reserve `converged` for a final Hessian with exactly one
+            // negative mode; otherwise report stationary but unverified.
+            let converged = opts.final_hessian && result_negative_modes == Some(1);
+            let message = if converged {
+                "Transition-state convergence reached; the final Hessian confirms exactly one negative mode."
+            } else if !opts.final_hessian {
+                "Stationary criteria met, but it is not a verified first-order saddle because the final Hessian was not calculated."
+            } else {
+                "Stationary geometry reached, but it is not a verified first-order saddle; exactly one negative mode is required."
+            }
+            .to_string();
             if opts.verbosity > 0 {
-                print_optimization_status(true, "Transition-state convergence reached.");
+                print_optimization_status(converged, &message);
             }
             return Ok(TransitionStateResult {
                 x: trial_x,
                 energy: trial_energy,
                 gradient: trial_grad_x,
-                converged: true,
+                converged,
                 cycles: cycle,
-                message: "Transition-state convergence reached.".to_string(),
+                message,
                 coordinates: opts.coordinate_mode,
                 negative_modes: result_negative_modes,
                 reaction_mode,
@@ -2005,23 +2017,74 @@ mod tests {
         }
     }
 
+    struct MinimumObjective;
+
+    impl Objective for MinimumObjective {
+        fn energy(&mut self, x: &[f64]) -> Result<f64> {
+            Ok(0.5 * x.iter().map(|value| value * value).sum::<f64>())
+        }
+
+        fn gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<()> {
+            grad.copy_from_slice(x);
+            Ok(())
+        }
+    }
+
     #[test]
-    fn cartesian_ts_finds_quadratic_saddle() {
-        let mut obj = SaddleObjective;
-        let opts = TransitionStateOptions {
-            coordinate_mode: TransitionStateCoordinateMode::Cartesian,
-            max_cycles: 20,
-            hessian_step: 1.0e-4,
-            final_hessian: false,
-            project_eckart: false,
-            trajectory_file: None,
-            verbosity: 0,
-            reaction_mode: TransitionStateReactionMode::Lowest,
-            ..Default::default()
-        };
-        let res = optimize_transition_state(vec![0.2, 0.1, -0.1], None, &mut obj, opts).unwrap();
-        assert!(res.converged);
-        assert!(res.energy.abs() < 1.0e-8);
-        assert!(max_abs(&res.gradient) < 1.0e-4);
+    fn stationary_minimum_is_not_a_converged_transition_state() {
+        for final_hessian in [false, true] {
+            let mut obj = MinimumObjective;
+            let opts = TransitionStateOptions {
+                coordinate_mode: TransitionStateCoordinateMode::Cartesian,
+                max_cycles: 1,
+                hessian_step: 1.0e-4,
+                final_hessian,
+                project_eckart: false,
+                repair_ts_hessian: false,
+                trajectory_file: None,
+                verbosity: 0,
+                reaction_mode: TransitionStateReactionMode::Lowest,
+                ..Default::default()
+            };
+            let res =
+                optimize_transition_state(vec![0.0; 3], None, &mut obj, opts).unwrap();
+            assert_eq!(res.negative_modes, Some(0));
+            assert!(
+                !res.converged,
+                "final_hessian={final_hessian}: a minimum has zero negative modes"
+            );
+            assert!(res.message.contains("not a verified first-order saddle"));
+        }
+    }
+
+    #[test]
+    fn cartesian_ts_saddle_requires_final_hessian_verification() {
+        for final_hessian in [false, true] {
+            let mut obj = SaddleObjective;
+            let opts = TransitionStateOptions {
+                coordinate_mode: TransitionStateCoordinateMode::Cartesian,
+                max_cycles: 20,
+                hessian_step: 1.0e-4,
+                final_hessian,
+                project_eckart: false,
+                trajectory_file: None,
+                verbosity: 0,
+                reaction_mode: TransitionStateReactionMode::Lowest,
+                ..Default::default()
+            };
+            let res =
+                optimize_transition_state(vec![0.2, 0.1, -0.1], None, &mut obj, opts).unwrap();
+            assert_eq!(res.converged, final_hessian, "{}", res.message);
+            assert!(res.energy.abs() < 1.0e-8);
+            assert!(max_abs(&res.gradient) < 1.0e-4);
+            assert_eq!(res.hessian.is_some(), final_hessian);
+            assert_eq!(res.negative_modes, Some(1));
+            if final_hessian {
+                assert!(res.message.contains("confirms exactly one negative mode"));
+            } else {
+                // Even a current/pre-step count of one is not final verification.
+                assert!(res.message.contains("final Hessian was not calculated"));
+            }
+        }
     }
 }

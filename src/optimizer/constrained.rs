@@ -20,6 +20,8 @@ use crate::optimizer::redundant_internals::{
 use crate::optimizer::traits::Objective;
 
 const HARTREE_TO_KJMOL: f64 = 2625.499638;
+// Native internal units are bohr for bonds and radians for angles/dihedrals.
+const CONSTRAINT_RESIDUAL_TOL: f64 = 1.0e-6;
 // Matches `xyzparser::parse_xyz`'s ANGSTROM_TO_BOHR deliberately (see the
 // note there) rather than the more precise CODATA 2018 value, so a
 // constraint target given in Angstrom lands on the same bohr geometry the
@@ -87,6 +89,7 @@ pub struct ConstrainedOptimizationOptions {
     pub max_cycles: usize,
     pub energy_tol: f64,
     pub max_step_internal: f64,
+    pub min_line_search_scale: f64,
     pub max_step: f64,
     pub rms_step: f64,
     pub max_gradient: f64,
@@ -104,6 +107,7 @@ impl Default for ConstrainedOptimizationOptions {
             max_cycles: 50,
             energy_tol: 5.0e-6,
             max_step_internal: 0.10,
+            min_line_search_scale: 1.0e-4,
             max_step: 4.0e-3,
             rms_step: 2.0e-3,
             max_gradient: 3.0e-4,
@@ -494,6 +498,135 @@ fn apply_constraint_targets(
     best_fit_dq_to_cart(x, &qs, &dq, ic, &bpg, best_fit_iters)
 }
 
+fn max_constraint_residual(
+    qs: &[f64],
+    constraints: &[ConstraintTarget],
+    indices: &[usize],
+) -> f64 {
+    constraints
+        .iter()
+        .zip(indices)
+        .fold(0.0_f64, |worst, (constraint, &idx)| {
+            let residual = target_delta(constraint.coordinate, constraint.target, qs[idx]);
+            if residual.is_finite() {
+                worst.max(residual.abs())
+            } else {
+                f64::INFINITY
+            }
+        })
+}
+
+struct ConstrainedLineSearchContext<'a> {
+    ic: &'a InternalCoords,
+    constraints: &'a [ConstraintTarget],
+    indices: &'a [usize],
+    free_indices: &'a [usize],
+    opts: &'a ConstrainedOptimizationOptions,
+}
+
+struct AcceptedConstrainedStep {
+    x: Vec<f64>,
+    energy: f64,
+    gradient: Vec<f64>,
+    state: ConstraintState,
+    grad_q: Vec<f64>,
+    cart_step: Vec<f64>,
+    converged: bool,
+}
+
+fn line_search_constrained<O: Objective>(
+    obj: &mut O,
+    x: &[f64],
+    state: &ConstraintState,
+    energy: f64,
+    dq: &[f64],
+    context: &ConstrainedLineSearchContext<'_>,
+) -> Result<Option<AcceptedConstrainedStep>> {
+    let opts = context.opts;
+    let mut scale = 1.0;
+    while scale >= opts.min_line_search_scale {
+        // Backtrack the free relaxation, not the target correction. Scaling
+        // the latter would deliberately move away from a feasible target.
+        let mut scaled_dq = dq.to_vec();
+        for &idx in context.free_indices {
+            scaled_dq[idx] *= scale;
+        }
+        let trial_x = apply_state_step(x, state, &scaled_dq, opts.best_fit_iters)?;
+        let cart_step: Vec<f64> = trial_x
+            .iter()
+            .zip(x)
+            .map(|(trial, current)| trial - current)
+            .collect();
+        // An internal trust radius alone cannot bound the nonlinear
+        // back-transform. Reject a divergent fit before calling an external
+        // calculator, just as the unconstrained internal optimizer does.
+        let limit_sq = (2.0 * opts.max_step_internal).powi(2);
+        if trial_x.iter().any(|value| !value.is_finite())
+            || cart_step.chunks_exact(3).any(|displacement| {
+                let radius_sq = dot(displacement, displacement);
+                !radius_sq.is_finite() || radius_sq > limit_sq
+            })
+        {
+            scale *= 0.5;
+            continue;
+        }
+
+        let mut trial_grad_x = vec![0.0; trial_x.len()];
+        let trial_energy = obj.energy_gradient(&trial_x, &mut trial_grad_x)?;
+        if !trial_energy.is_finite() || trial_grad_x.iter().any(|g| !g.is_finite()) {
+            bail!("Non-finite energy or gradient during the constrained line search");
+        }
+        let trial_state = build_constraint_state(
+            &trial_x,
+            context.ic,
+            opts.coordinate_mode,
+            opts.g_cutoff,
+        )?;
+        let trial_grad_q = state_gradient(&trial_state, &trial_grad_x)?;
+        if trial_grad_q.iter().any(|g| !g.is_finite()) {
+            bail!("Non-finite internal gradient during the constrained line search");
+        }
+
+        // Measure the target error from the actual trial geometry, not from
+        // the requested internal step. This is essential for nonlinear fits.
+        let trial_qs = compute_internals(&trial_x, context.ic);
+        let constraint_residual =
+            max_constraint_residual(&trial_qs, context.constraints, context.indices);
+        let grad_free: Vec<f64> = context
+            .free_indices
+            .iter()
+            .map(|&idx| trial_grad_q[idx])
+            .collect();
+        let energy_change = trial_energy - energy;
+        let converged = constraint_residual <= CONSTRAINT_RESIDUAL_TOL
+            && energy_change.abs() <= opts.energy_tol
+            && max_abs(&grad_free) <= opts.max_gradient
+            && rms(&grad_free) <= opts.rms_gradient
+            && max_abs(&cart_step) <= opts.max_step
+            && rms(&cart_step) <= opts.rms_step;
+
+        // Target fitting is done before the baseline energy is evaluated, so
+        // subsequent accepted steps must be feasible and lower the energy at
+        // fixed targets. An equal-energy step is useful only at convergence;
+        // otherwise backtracking must continue instead of accepting stagnation.
+        if constraint_residual <= CONSTRAINT_RESIDUAL_TOL
+            && (trial_energy < energy || (trial_energy == energy && converged))
+        {
+            return Ok(Some(AcceptedConstrainedStep {
+                x: trial_x,
+                energy: trial_energy,
+                gradient: trial_grad_x,
+                state: trial_state,
+                grad_q: trial_grad_q,
+                cart_step,
+                converged,
+            }));
+        }
+        scale *= 0.5;
+    }
+    Ok(None)
+}
+
 pub fn optimize_constrained_internals<O: Objective>(
     obj: &mut O,
     x0: Vec<f64>,
@@ -531,18 +664,32 @@ pub fn optimize_constrained_with_internals<O: Objective>(
     if nint == 0 {
         bail!("the internal coordinate set is empty; nothing can relax");
     }
+    if !free_indices.is_empty() {
+        if !opts.max_step_internal.is_finite() || opts.max_step_internal <= 0.0 {
+            bail!("constrained max_step_internal must be finite and positive");
+        }
+        if !opts.min_line_search_scale.is_finite()
+            || opts.min_line_search_scale <= 0.0
+            || opts.min_line_search_scale > 1.0
+        {
+            bail!("constrained min_line_search_scale must be in (0, 1]");
+        }
+    }
 
     apply_constraint_targets(&mut x, &ic, &constraints, &indices, opts.best_fit_iters)?;
+    if x.iter().any(|value| !value.is_finite()) {
+        bail!("Non-finite geometry after fitting the constrained targets");
+    }
     let mut grad_x = vec![0.0; x.len()];
     let mut energy = obj.energy_gradient(&x, &mut grad_x)?;
+    if !energy.is_finite() || grad_x.iter().any(|g| !g.is_finite()) {
+        bail!("Non-finite energy or gradient at the constrained starting geometry");
+    }
     // A fully constrained image (for example a diatomic bond scan) still has
     // a valid energy. Fit its targets and evaluate it without a relaxation step.
     if free_indices.is_empty() {
         let qs = compute_internals(&x, &ic);
-        if constraints.iter().zip(&indices).any(|(constraint, &idx)| {
-            let residual = target_delta(constraint.coordinate, constraint.target, qs[idx]);
-            !residual.is_finite() || residual.abs() > 1.0e-6
-        }) {
+        if max_constraint_residual(&qs, &constraints, &indices) > CONSTRAINT_RESIDUAL_TOL {
             bail!("Could not fit all constrained coordinates to their targets.");
         }
         let final_values = final_constraint_values(&x, &ic, &constraints, &indices);
@@ -601,12 +748,31 @@ pub fn optimize_constrained_with_internals<O: Objective>(
             dq[idx] = target_delta(constraint.coordinate, constraint.target, qs[idx]);
         }
 
-        let trial_x = apply_state_step(&x, &state, &dq, opts.best_fit_iters)?;
-        let mut trial_grad_x = vec![0.0; trial_x.len()];
-        let trial_energy = obj.energy_gradient(&trial_x, &mut trial_grad_x)?;
-        let trial_state =
-            build_constraint_state(&trial_x, &ic, opts.coordinate_mode, opts.g_cutoff)?;
-        let trial_grad_q = state_gradient(&trial_state, &trial_grad_x)?;
+        let accepted = {
+            let context = ConstrainedLineSearchContext {
+                ic: &ic,
+                constraints: &constraints,
+                indices: &indices,
+                free_indices: &free_indices,
+                opts: &opts,
+            };
+            line_search_constrained(obj, &x, &state, energy, &dq, &context)?
+        };
+        let Some(accepted) = accepted else {
+            message = "No safe downhill constrained step found. Kept the last accepted geometry."
+                .to_string();
+            break;
+        };
+        let AcceptedConstrainedStep {
+            x: trial_x,
+            energy: trial_energy,
+            gradient: trial_grad_x,
+            state: trial_state,
+            grad_q: trial_grad_q,
+            cart_step,
+            converged,
+        } = accepted;
+
         let accepted_dq = diff_internals(trial_state.q(), state.q(), ic.ndiheds());
         let y: Vec<f64> = trial_grad_q
             .iter()
@@ -618,7 +784,6 @@ pub fn optimize_constrained_with_internals<O: Objective>(
             hess_q = project_redundant_hessian(system, &hess_q, opts.redundant_penalty)?;
         }
 
-        let cart_step: Vec<f64> = trial_x.iter().zip(x.iter()).map(|(a, b)| a - b).collect();
         let energy_change = trial_energy - energy;
         let grad_free_new: Vec<f64> = free_indices.iter().map(|&i| trial_grad_q[i]).collect();
         let step = ConstrainedOptimizationStep {
@@ -637,11 +802,6 @@ pub fn optimize_constrained_with_internals<O: Objective>(
         x = trial_x;
         energy = trial_energy;
         grad_x = trial_grad_x;
-        let converged = energy_change.abs() <= opts.energy_tol
-            && step.max_gradient <= opts.max_gradient
-            && step.rms_gradient <= opts.rms_gradient
-            && step.max_step <= opts.max_step
-            && step.rms_step <= opts.rms_step;
         steps.push(step);
         if converged {
             message = "Constrained optimization converged.".to_string();
@@ -660,13 +820,21 @@ pub fn optimize_constrained_with_internals<O: Objective>(
         }
     }
 
+    let final_qs = compute_internals(&x, &ic);
+    let constraint_residual = max_constraint_residual(&final_qs, &constraints, &indices);
+    if constraint_residual > CONSTRAINT_RESIDUAL_TOL {
+        message.push_str(&format!(
+            " Maximum constraint residual {constraint_residual:.3e} exceeds {CONSTRAINT_RESIDUAL_TOL:.3e}."
+        ));
+    }
     let final_values = final_constraint_values(&x, &ic, &constraints, &indices);
+    let cycles = steps.len();
     Ok(ConstrainedOptimizationResult {
         x,
         energy,
         gradient: grad_x,
         converged: false,
-        cycles: opts.max_cycles,
+        cycles,
         message,
         constraints,
         final_values,
@@ -909,4 +1077,234 @@ pub fn relaxed_constraint_scan<O: Objective>(
         result.print_table();
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct DoubleWellFreeBond {
+        evaluations: Vec<f64>,
+    }
+
+    impl DoubleWellFreeBond {
+        fn evaluate(x: &[f64]) -> (f64, Vec<f64>) {
+            let delta: Vec<f64> = (0..3).map(|axis| x[6 + axis] - x[3 + axis]).collect();
+            let distance = norm(&delta);
+            let well = distance * distance - 1.0;
+            let energy = well * well;
+            let derivative = 4.0 * distance * well;
+            let mut gradient = vec![0.0; x.len()];
+            if distance > 0.0 {
+                for axis in 0..3 {
+                    gradient[6 + axis] = derivative * delta[axis] / distance;
+                    gradient[3 + axis] = -gradient[6 + axis];
+                }
+            }
+            (energy, gradient)
+        }
+    }
+
+    impl Objective for DoubleWellFreeBond {
+        fn energy(&mut self, x: &[f64]) -> Result<f64> {
+            Ok(Self::evaluate(x).0)
+        }
+
+        fn gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<()> {
+            grad.copy_from_slice(&Self::evaluate(x).1);
+            Ok(())
+        }
+
+        fn energy_gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<f64> {
+            let (energy, gradient) = Self::evaluate(x);
+            grad.copy_from_slice(&gradient);
+            self.evaluations.push(energy);
+            Ok(energy)
+        }
+    }
+
+    #[test]
+    fn constrained_line_search_rejects_an_uphill_full_step() {
+        let ic = InternalCoords {
+            nat: 3,
+            bonds: vec![[0, 1], [1, 2]],
+            angles: vec![],
+            dihedrals: vec![],
+        };
+        let mut objective = DoubleWellFreeBond {
+            evaluations: Vec::new(),
+        };
+        let result = optimize_constrained_with_internals(
+            &mut objective,
+            vec![0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 4.0, 0.0, 0.0],
+            ic,
+            vec![ConstraintTarget::bond_bohr([0, 1], 2.0)],
+            ConstrainedOptimizationOptions {
+                max_cycles: 1,
+                max_step_internal: 10.0,
+                best_fit_iters: 0,
+                coordinate_mode: ConstrainedCoordinateMode::PrimitiveInternal,
+                verbosity: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let baseline = objective.evaluations[0];
+        assert!((baseline - 9.0).abs() < 1.0e-12);
+        assert!(
+            result.energy <= baseline + 1.0e-12,
+            "an uphill trial was accepted: baseline={baseline}, result={}, evaluations={:?}",
+            result.energy,
+            objective.evaluations
+        );
+        assert!(result.steps.iter().all(|step| step.energy <= baseline));
+        assert!(
+            (result.energy - 0.5625).abs() < 1.0e-8,
+            "alpha=1/4 should reach the downhill trial, got {}",
+            result.energy
+        );
+    }
+
+    #[test]
+    fn exhausted_constrained_line_search_keeps_the_last_accepted_geometry() {
+        let ic = InternalCoords {
+            nat: 3,
+            bonds: vec![[0, 1], [1, 2]],
+            angles: vec![],
+            dihedrals: vec![],
+        };
+        let start = vec![0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 4.0, 0.0, 0.0];
+        let mut objective = DoubleWellFreeBond {
+            evaluations: Vec::new(),
+        };
+        let result = optimize_constrained_with_internals(
+            &mut objective,
+            start.clone(),
+            ic,
+            vec![ConstraintTarget::bond_bohr([0, 1], 2.0)],
+            ConstrainedOptimizationOptions {
+                max_cycles: 1,
+                max_step_internal: 10.0,
+                // Full and half steps are uphill; alpha=1/4 is below the floor.
+                min_line_search_scale: 0.3,
+                best_fit_iters: 0,
+                coordinate_mode: ConstrainedCoordinateMode::PrimitiveInternal,
+                verbosity: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        assert!(!result.converged);
+        assert_eq!(result.cycles, 0);
+        assert!(result.steps.is_empty());
+        assert_eq!(result.x, start);
+        assert_eq!(result.energy, 9.0);
+        assert_eq!(objective.evaluations.len(), 3, "initial plus two rejected trials");
+        assert!(result.message.contains("No safe downhill constrained step"));
+    }
+
+    #[test]
+    fn divergent_constrained_fits_never_reach_the_objective() {
+        struct NoCalls;
+        impl Objective for NoCalls {
+            fn energy(&mut self, _x: &[f64]) -> Result<f64> {
+                panic!("unsafe geometry reached the objective");
+            }
+        }
+
+        let x = vec![0.0, 0.0, 0.0, 2.0, 0.0, 0.0];
+        let ic = InternalCoords {
+            nat: 2,
+            bonds: vec![[0, 1]],
+            angles: vec![],
+            dihedrals: vec![],
+        };
+        let qs = compute_internals(&x, &ic);
+        let mut bpg = bpg_matrix(&x, &ic).unwrap();
+        bpg.inv_g[0][0] = 1.0e9;
+        let state = ConstraintState::Primitive {
+            ic: ic.clone(),
+            qs,
+            b: bpg.b,
+            inv_g: bpg.inv_g,
+        };
+        let opts = ConstrainedOptimizationOptions {
+            coordinate_mode: ConstrainedCoordinateMode::PrimitiveInternal,
+            best_fit_iters: 0,
+            verbosity: 0,
+            ..Default::default()
+        };
+        let free_indices = [0];
+        let context = ConstrainedLineSearchContext {
+            ic: &ic,
+            constraints: &[],
+            indices: &[],
+            free_indices: &free_indices,
+            opts: &opts,
+        };
+        let accepted = line_search_constrained(
+            &mut NoCalls,
+            &x,
+            &state,
+            0.0,
+            &[0.1],
+            &context,
+        )
+        .unwrap();
+        assert!(accepted.is_none());
+    }
+
+    struct FlatObjective;
+
+    impl Objective for FlatObjective {
+        fn energy(&mut self, _x: &[f64]) -> Result<f64> {
+            Ok(0.0)
+        }
+
+        fn gradient(&mut self, _x: &[f64], grad: &mut [f64]) -> Result<()> {
+            grad.fill(0.0);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn constraint_residual_prevents_false_convergence() {
+        let ic = InternalCoords {
+            nat: 3,
+            bonds: vec![[0, 1], [1, 2]],
+            angles: vec![[0, 1, 2]],
+            dihedrals: vec![],
+        };
+        let result = optimize_constrained_with_internals(
+            &mut FlatObjective,
+            vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0],
+            ic,
+            vec![ConstraintTarget::angle_degree([0, 1, 2], 170.0)],
+            ConstrainedOptimizationOptions {
+                max_cycles: 1,
+                energy_tol: 1.0,
+                max_step: 1.0e6,
+                rms_step: 1.0e6,
+                max_gradient: 1.0,
+                rms_gradient: 1.0,
+                best_fit_iters: 0,
+                coordinate_mode: ConstrainedCoordinateMode::PrimitiveInternal,
+                verbosity: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let residual_degrees = (result.final_values[0] - 170.0).abs();
+        assert!(
+            residual_degrees > 1.0e-4,
+            "the regression must retain a measurable target residual, got {residual_degrees}"
+        );
+        assert!(
+            !result.converged,
+            "energy/gradient/step thresholds alone must not converge an unmet constraint"
+        );
+    }
 }

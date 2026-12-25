@@ -15,7 +15,7 @@ use crate::optimizer::constrained::{
 };
 use crate::optimizer::internal_coords::{
     best_fit_dq_to_cart, bpg_matrix, compute_internals, diff_internals, internal_coords_from_bonds,
-    InternalCoords,
+    Bpg, InternalCoords,
 };
 use crate::optimizer::minimum_cartesian::step_limit;
 use crate::optimizer::traits::Objective;
@@ -133,6 +133,8 @@ pub struct RdaGuessResult {
     pub q: Vec<f64>,
     pub reaction_direction: Option<Vec<f64>>,
     pub points: Vec<RdaPoint>,
+    /// Zero-based Poor Man's NEB image chosen by the generator, not recomputed by a viewer.
+    pub selected_image: Option<usize>,
     pub direction: String,
     pub bracketed: bool,
     pub message: String,
@@ -594,6 +596,9 @@ fn conditional_cartesian_optimize<O: Objective>(
     let mut q = q0.to_vec();
     let mut grad = vec![0.0; q.len()];
     let mut energy = obj.energy_gradient(&q, &mut grad)?;
+    if !energy.is_finite() || grad.iter().any(|value| !value.is_finite()) {
+        bail!("Non-finite energy or gradient at the RDA Cartesian starting geometry");
+    }
     let mut h_inv = identity(q.len());
     let mut previous_energy = energy;
 
@@ -613,8 +618,13 @@ fn conditional_cartesian_optimize<O: Objective>(
             for i in 0..q.len() {
                 trial_q[i] = q[i] + scale * step[i];
             }
+            if trial_q.iter().any(|value| !value.is_finite()) {
+                scale *= 0.5;
+                continue;
+            }
             trial_energy = obj.energy_gradient(&trial_q, &mut trial_grad)?;
             if trial_energy.is_finite()
+                && trial_grad.iter().all(|value| value.is_finite())
                 && trial_energy <= energy + 1.0e-4 * scale * dot(&grad, &step)
             {
                 accepted = true;
@@ -623,10 +633,9 @@ fn conditional_cartesian_optimize<O: Objective>(
             scale *= 0.5;
         }
         if !accepted {
-            for i in 0..q.len() {
-                trial_q[i] = q[i] + scale * step[i];
-            }
-            trial_energy = obj.energy_gradient(&trial_q, &mut trial_grad)?;
+            bail!(
+                "RDA conditional Cartesian line search failed after backtracking; no further trial was accepted"
+            );
         }
 
         let accepted_step: Vec<f64> = trial_q.iter().zip(q.iter()).map(|(a, b)| a - b).collect();
@@ -651,12 +660,9 @@ fn conditional_cartesian_optimize<O: Objective>(
         }
         previous_energy = energy;
     }
-    Ok((
-        q,
-        energy,
-        maxstep,
-        "RDA conditional Cartesian optimization reached maxstep.".to_string(),
-    ))
+    bail!(
+        "RDA conditional Cartesian optimization reached maxstep ({maxstep}) without meeting the energy-change threshold"
+    )
 }
 
 fn internal_gradient(bpg_b: &[Vec<f64>], inv_g: &[Vec<f64>], grad_x: &[f64]) -> Vec<f64> {
@@ -735,6 +741,52 @@ fn bfgs_hessian_update(hess: &Array2<f64>, step: &[f64], y: &[f64]) -> Array2<f6
     out
 }
 
+struct InternalTrialContext<'a> {
+    qs: &'a [f64],
+    ic: &'a InternalCoords,
+    bpg: &'a Bpg,
+    best_fit_iters: usize,
+    max_step_internal: f64,
+}
+
+fn evaluate_internal_trial<O: Objective>(
+    obj: &mut O,
+    q: &[f64],
+    dq: &[f64],
+    context: &InternalTrialContext<'_>,
+    grad: &mut [f64],
+) -> Result<Option<(Vec<f64>, f64)>> {
+    if !context.max_step_internal.is_finite() || context.max_step_internal <= 0.0 {
+        bail!("RDA internal max_step_internal must be finite and positive");
+    }
+    let mut trial = q.to_vec();
+    best_fit_dq_to_cart(
+        &mut trial,
+        context.qs,
+        dq,
+        context.ic,
+        context.bpg,
+        context.best_fit_iters,
+    )?;
+    let displacement: Vec<f64> = trial
+        .iter()
+        .zip(q)
+        .map(|(trial, current)| trial - current)
+        .collect();
+    let limit_sq = (2.0 * context.max_step_internal).powi(2);
+    if trial.iter().any(|value| !value.is_finite())
+        || displacement.chunks_exact(3).any(|atom| {
+            let radius_sq = dot(atom, atom);
+            !radius_sq.is_finite() || radius_sq > limit_sq
+        })
+    {
+        return Ok(None);
+    }
+
+    let energy = obj.energy_gradient(&trial, grad)?;
+    Ok(Some((trial, energy)))
+}
+
 fn conditional_internal_optimize<O: Objective>(
     obj: &mut O,
     q0: &[f64],
@@ -753,7 +805,13 @@ fn conditional_internal_optimize<O: Objective>(
     let mut bpg = bpg_matrix(&q, ic)?;
     let mut grad_x = vec![0.0; q.len()];
     let mut energy = obj.energy_gradient(&q, &mut grad_x)?;
+    if !energy.is_finite() || grad_x.iter().any(|value| !value.is_finite()) {
+        bail!("Non-finite energy or gradient at the RDA internal starting geometry");
+    }
     let mut grad_q = internal_gradient(&bpg.b, &bpg.inv_g, &grad_x);
+    if grad_q.iter().any(|value| !value.is_finite()) {
+        bail!("Non-finite internal gradient at the RDA starting geometry");
+    }
     let mut hess_q = identity(ic.nint());
     let mut previous_energy = energy;
 
@@ -773,10 +831,23 @@ fn conditional_internal_optimize<O: Objective>(
         let mut accepted_dq = dq.clone();
         while scale >= 1.0e-4 {
             let scaled_dq: Vec<f64> = dq.iter().map(|v| scale * v).collect();
-            trial_q = q.clone();
-            best_fit_dq_to_cart(&mut trial_q, &qs, &scaled_dq, ic, &bpg, best_fit_iters)?;
-            trial_energy = obj.energy_gradient(&trial_q, &mut trial_grad_x)?;
+            let context = InternalTrialContext {
+                qs: &qs,
+                ic,
+                bpg: &bpg,
+                best_fit_iters,
+                max_step_internal,
+            };
+            let Some((next_q, next_energy)) =
+                evaluate_internal_trial(obj, &q, &scaled_dq, &context, &mut trial_grad_x)?
+            else {
+                scale *= 0.5;
+                continue;
+            };
+            trial_q = next_q;
+            trial_energy = next_energy;
             if trial_energy.is_finite()
+                && trial_grad_x.iter().all(|value| value.is_finite())
                 && trial_energy <= energy + 1.0e-4 * scale * dot(&grad_q, &dq)
             {
                 accepted = true;
@@ -786,10 +857,9 @@ fn conditional_internal_optimize<O: Objective>(
             scale *= 0.5;
         }
         if !accepted {
-            accepted_dq = dq.iter().map(|v| scale * v).collect();
-            trial_q = q.clone();
-            best_fit_dq_to_cart(&mut trial_q, &qs, &accepted_dq, ic, &bpg, best_fit_iters)?;
-            trial_energy = obj.energy_gradient(&trial_q, &mut trial_grad_x)?;
+            bail!(
+                "RDA conditional internal line search failed after backtracking; no further trial was accepted"
+            );
         }
 
         let trial_bpg = bpg_matrix(&trial_q, ic)?;
@@ -817,12 +887,9 @@ fn conditional_internal_optimize<O: Objective>(
         }
         previous_energy = energy;
     }
-    Ok((
-        q,
-        energy,
-        maxstep,
-        "RDA conditional internal optimization reached maxstep.".to_string(),
-    ))
+    bail!(
+        "RDA conditional internal optimization reached maxstep ({maxstep}) without meeting the energy-change threshold"
+    )
 }
 
 fn conditional_optimize<O: Objective>(
@@ -1073,6 +1140,8 @@ struct PoorMansNebImage {
     q_start: Vec<f64>,
     q: Vec<f64>,
     energy: f64,
+    /// Interior relaxation status. Endpoints are false because this path only
+    /// evaluates them; it does not establish that they are relaxed minima.
     converged: bool,
     nsteps: usize,
     message: String,
@@ -1299,6 +1368,34 @@ fn print_poormans_neb_profile(images: &[PoorMansNebImage], labels: &[String]) {
     }
 }
 
+fn select_poormans_neb_image(images: &[PoorMansNebImage]) -> Result<usize> {
+    if images.len() < 3 {
+        bail!("RDA poor-man NEB requires at least three images for TS selection");
+    }
+    let interior = &images[1..images.len() - 1];
+    if let Some(selected) = interior
+        .iter()
+        .filter(|image| image.converged && image.energy.is_finite())
+        .max_by(|a, b| a.energy.total_cmp(&b.energy))
+    {
+        return Ok(selected.index);
+    }
+
+    let status = interior
+        .iter()
+        .map(|image| {
+            format!(
+                "#{} converged={} E={:.6e}",
+                image.index, image.converged, image.energy
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    bail!(
+        "RDA poor-man NEB has no converged interior image with finite energy; no TS guess was selected. Interior images: {status}"
+    )
+}
+
 fn run_poormans_neb<O: Objective>(
     obj: &mut O,
     atoms: &[String],
@@ -1364,9 +1461,10 @@ fn run_poormans_neb<O: Objective>(
             (
                 q_is.to_vec(),
                 energy,
-                true,
+                false,
                 0,
-                "Endpoint image.".to_string(),
+                "Endpoint image; evaluated without relaxation and not eligible for TS selection."
+                    .to_string(),
             )
         } else if image_index == opts.poormans_neb_images - 1 {
             let mut grad = vec![0.0; q_fs.len()];
@@ -1374,9 +1472,10 @@ fn run_poormans_neb<O: Objective>(
             (
                 q_fs.to_vec(),
                 energy,
-                true,
+                false,
                 0,
-                "Endpoint image.".to_string(),
+                "Endpoint image; evaluated without relaxation and not eligible for TS selection."
+                    .to_string(),
             )
         } else {
             if opts.verbosity > 0 {
@@ -1432,25 +1531,31 @@ fn run_poormans_neb<O: Objective>(
         });
     }
 
-    let selected_index = images[1..images.len() - 1]
+    let invalid: Vec<usize> = images
         .iter()
-        .max_by(|a, b| {
-            a.energy
-                .partial_cmp(&b.energy)
-                .unwrap_or(std::cmp::Ordering::Equal)
+        .filter(|image| {
+            !image.energy.is_finite()
+                || image.q_start.iter().any(|value| !value.is_finite())
+                || image.q.iter().any(|value| !value.is_finite())
+                || image
+                    .reactive_values
+                    .iter()
+                    .any(|value| !value.is_finite())
         })
         .map(|image| image.index)
-        .unwrap_or_else(|| {
-            images
-                .iter()
-                .max_by(|a, b| {
-                    a.energy
-                        .partial_cmp(&b.energy)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .map(|image| image.index)
-                .unwrap_or(0)
-        });
+        .collect();
+    if !invalid.is_empty() {
+        bail!(
+            "RDA poor-man NEB produced non-finite image energy or coordinates at images {invalid:?}; no path or TS guess was exported"
+        );
+    }
+
+    let selected_index = select_poormans_neb_image(&images)?;
+    let excluded: Vec<usize> = images[1..images.len() - 1]
+        .iter()
+        .filter(|image| !image.converged)
+        .map(|image| image.index)
+        .collect();
     let selected_q = images[selected_index].q.clone();
 
     let points: Vec<RdaPoint> = images
@@ -1477,8 +1582,13 @@ fn run_poormans_neb<O: Objective>(
     write_poormans_neb_profile(&opts.poormans_neb_profile_file, &images, &labels)?;
     if opts.verbosity > 0 {
         print_poormans_neb_profile(&images, &labels);
+        if !excluded.is_empty() {
+            println!(
+                "RDA poor-man NEB: excluded unconverged interior images {excluded:?} from TS selection"
+            );
+        }
         println!(
-            "RDA poor-man NEB: selected highest-energy relaxed interior image {} with E={:.10} Eh",
+            "RDA poor-man NEB: selected highest-energy converged interior image {} with E={:.10} Eh",
             selected_index, images[selected_index].energy
         );
         if let Some(file) = &opts.poormans_neb_file {
@@ -1520,6 +1630,7 @@ fn finish_result(
         q,
         reaction_direction,
         points,
+        selected_image: None,
         direction,
         bracketed,
         message,
@@ -1582,9 +1693,9 @@ pub fn generate_rda_ts_guess<O: Objective>(
     }
 
     if opts.poormans_neb {
-        let (_images, _selected_index, points, q_guess) =
+        let (_images, selected_index, points, q_guess) =
             run_poormans_neb(obj, &atoms, &q_is, &q_fs, &distance_fn, &opts)?;
-        return finish_result(
+        let mut result = finish_result(
             atoms,
             q_guess,
             normalize(
@@ -1597,11 +1708,13 @@ pub fn generate_rda_ts_guess<O: Objective>(
             points,
             "poormans_NEB".to_string(),
             false,
-            "RDA poor-man NEB selected the highest-energy constrained-relaxed interior image as the quasi-TS guess.".to_string(),
+            "RDA poor-man NEB selected the highest-energy converged finite-energy interior image as the quasi-TS guess; unconverged images were excluded from selection.".to_string(),
             &q_is,
             &q_fs,
             &opts,
-        );
+        )?;
+        result.selected_image = Some(selected_index);
+        return Ok(result);
     }
 
     let internal_coordinates =
@@ -1845,4 +1958,279 @@ pub fn generate_rda_ts_guess<O: Objective>(
         &q_fs,
         &opts,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image(index: usize, energy: f64, converged: bool) -> PoorMansNebImage {
+        PoorMansNebImage {
+            index,
+            alpha: index as f64,
+            q_start: Vec::new(),
+            q: Vec::new(),
+            energy,
+            converged,
+            nsteps: 0,
+            message: String::new(),
+            reactive_values: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn neb_selection_skips_unconverged_images_and_endpoints() {
+        let images = vec![
+            image(0, 100.0, false),
+            image(1, 1.0, true),
+            image(2, 50.0, false),
+            image(3, 2.0, true),
+            image(4, 200.0, false),
+        ];
+        assert_eq!(select_poormans_neb_image(&images).unwrap(), 3);
+    }
+
+    #[test]
+    fn neb_selection_rejects_when_no_interior_image_is_usable() {
+        let images = vec![
+            image(0, 0.0, false),
+            image(1, 5.0, false),
+            image(2, 4.0, false),
+            image(3, 100.0, false),
+        ];
+        let error = select_poormans_neb_image(&images).unwrap_err();
+        assert!(error.to_string().contains("no converged interior image"));
+    }
+
+    #[derive(Default)]
+    struct CartesianCusp {
+        calls: usize,
+    }
+
+    impl Objective for CartesianCusp {
+        fn energy(&mut self, x: &[f64]) -> Result<f64> {
+            self.calls += 1;
+            Ok(x[0].abs())
+        }
+
+        fn gradient(&mut self, _x: &[f64], grad: &mut [f64]) -> Result<()> {
+            grad.fill(0.0);
+            grad[0] = 1.0;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn cartesian_line_search_failure_does_not_evaluate_another_step() {
+        let mut objective = CartesianCusp::default();
+        let error = conditional_cartesian_optimize(
+            &mut objective,
+            &[0.0, 0.0, 0.0],
+            1.0e-12,
+            1,
+            0.1,
+            0,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("line search failed"));
+        assert_eq!(objective.calls, 15, "initial evaluation plus 14 backtracks");
+    }
+
+    #[derive(Default)]
+    struct InternalCusp {
+        calls: usize,
+    }
+
+    impl InternalCusp {
+        fn distance(x: &[f64]) -> f64 {
+            (0..3)
+                .map(|axis| (x[3 + axis] - x[axis]).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        }
+    }
+
+    impl Objective for InternalCusp {
+        fn energy(&mut self, x: &[f64]) -> Result<f64> {
+            self.calls += 1;
+            Ok((Self::distance(x) - 2.0).abs())
+        }
+
+        fn gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<()> {
+            let distance = Self::distance(x);
+            for axis in 0..3 {
+                let derivative = (x[3 + axis] - x[axis]) / distance;
+                grad[3 + axis] = derivative;
+                grad[axis] = -derivative;
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn internal_line_search_failure_does_not_evaluate_another_step() {
+        let mut objective = InternalCusp::default();
+        let ic = InternalCoords {
+            nat: 2,
+            bonds: vec![[0, 1]],
+            angles: vec![],
+            dihedrals: vec![],
+        };
+        let error = conditional_internal_optimize(
+            &mut objective,
+            &[0.0, 0.0, 0.0, 2.0, 0.0, 0.0],
+            &ic,
+            1.0e-12,
+            1,
+            0.1,
+            0,
+            0,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("line search failed"));
+        assert_eq!(objective.calls, 15, "initial evaluation plus 14 backtracks");
+    }
+
+    #[test]
+    fn divergent_internal_trial_is_rejected_before_the_objective() {
+        struct NoCalls;
+        impl Objective for NoCalls {
+            fn energy(&mut self, _x: &[f64]) -> Result<f64> {
+                panic!("unsafe RDA trial reached the objective");
+            }
+        }
+
+        let q = vec![0.0, 0.0, 0.0, 2.0, 0.0, 0.0];
+        let ic = InternalCoords {
+            nat: 2,
+            bonds: vec![[0, 1]],
+            angles: vec![],
+            dihedrals: vec![],
+        };
+        let qs = compute_internals(&q, &ic);
+        let mut bpg = bpg_matrix(&q, &ic).unwrap();
+        bpg.inv_g[0][0] = 1.0e9;
+        let context = InternalTrialContext {
+            qs: &qs,
+            ic: &ic,
+            bpg: &bpg,
+            best_fit_iters: 0,
+            max_step_internal: 0.1,
+        };
+        let mut grad = vec![0.0; q.len()];
+        let trial = evaluate_internal_trial(&mut NoCalls, &q, &[0.1], &context, &mut grad).unwrap();
+        assert!(trial.is_none());
+    }
+
+    struct CartesianQuadratic;
+
+    impl Objective for CartesianQuadratic {
+        fn energy(&mut self, x: &[f64]) -> Result<f64> {
+            Ok(0.5 * x[0] * x[0])
+        }
+
+        fn gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<()> {
+            grad.fill(0.0);
+            grad[0] = x[0];
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn cartesian_maxstep_exhaustion_is_an_error() {
+        let error = conditional_cartesian_optimize(
+            &mut CartesianQuadratic,
+            &[1.0, 0.0, 0.0],
+            1.0e-12,
+            1,
+            0.1,
+            0,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("maxstep (1)"));
+    }
+
+    struct InternalQuadratic;
+
+    impl Objective for InternalQuadratic {
+        fn energy(&mut self, x: &[f64]) -> Result<f64> {
+            let delta = InternalCusp::distance(x) - 1.0;
+            Ok(0.5 * delta * delta)
+        }
+
+        fn gradient(&mut self, x: &[f64], grad: &mut [f64]) -> Result<()> {
+            let distance = InternalCusp::distance(x);
+            let derivative = distance - 1.0;
+            for axis in 0..3 {
+                let direction = (x[3 + axis] - x[axis]) / distance;
+                grad[3 + axis] = derivative * direction;
+                grad[axis] = -grad[3 + axis];
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn internal_maxstep_exhaustion_is_an_error() {
+        let ic = InternalCoords {
+            nat: 2,
+            bonds: vec![[0, 1]],
+            angles: vec![],
+            dihedrals: vec![],
+        };
+        let error = conditional_internal_optimize(
+            &mut InternalQuadratic,
+            &[0.0, 0.0, 0.0, 2.0, 0.0, 0.0],
+            &ic,
+            1.0e-12,
+            1,
+            0.1,
+            0,
+            0,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("maxstep (1)"));
+    }
+
+    struct NonFiniteEndpoint;
+
+    impl Objective for NonFiniteEndpoint {
+        fn energy(&mut self, x: &[f64]) -> Result<f64> {
+            if x[3] == 2.0 {
+                Ok(f64::NAN)
+            } else {
+                Ok(0.0)
+            }
+        }
+
+        fn gradient(&mut self, _x: &[f64], grad: &mut [f64]) -> Result<()> {
+            grad.fill(0.0);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn nonfinite_neb_endpoint_prevents_selection_and_export() {
+        let options = RdaOptions {
+            align: false,
+            poormans_neb: true,
+            poormans_neb_images: 3,
+            reactive_bonds: vec![[0, 1]],
+            poormans_neb_file: None,
+            poormans_neb_profile_file: None,
+            rda_trajectory_file: None,
+            rda_chain_file: None,
+            verbosity: 0,
+            ..Default::default()
+        };
+        let error = generate_rda_ts_guess(
+            &mut NonFiniteEndpoint,
+            vec!["H".into(), "H".into()],
+            vec![0.0, 0.0, 0.0, 2.0, 0.0, 0.0],
+            vec![0.0, 0.0, 0.0, 4.0, 0.0, 0.0],
+            options,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("non-finite image"));
+    }
 }

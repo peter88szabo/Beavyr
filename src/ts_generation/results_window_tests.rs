@@ -12,6 +12,7 @@ fn output(algorithm: Algorithm) -> GenerationOutput {
             q: vec![0., 0., 0., 3., 0., 0.],
             reaction_direction: None,
             points: vec![],
+            selected_image: None,
             direction: String::new(),
             bracketed: true,
             message: "Test TS guess".into(),

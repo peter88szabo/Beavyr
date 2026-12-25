@@ -17,8 +17,11 @@ struct Profile {
 }
 
 impl Profile {
-    fn from_energies(energies: &[f64]) -> Option<Self> {
+    fn from_energies(energies: &[f64], selected: usize) -> Option<Self> {
         if energies.len() < 3 || energies.iter().any(|e| !e.is_finite()) {
+            return None;
+        }
+        if selected == 0 || selected >= energies.len() - 1 {
             return None;
         }
         let points: Vec<_> = energies
@@ -26,10 +29,6 @@ impl Profile {
             .enumerate()
             .map(|(i, e)| [i as f64 + 1.0, (e - energies[0]) * HARTREE_TO_KJ_MOL])
             .collect();
-        // The generator chooses the highest interior image, even when an
-        // endpoint is higher. Match its tie-breaking (last equal maximum).
-        let selected = (1..energies.len() - 1)
-            .max_by(|&a, &b| energies[a].partial_cmp(&energies[b]).unwrap())?;
         let min = points.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
         let max = points
             .iter()
@@ -48,14 +47,9 @@ impl Profile {
         if output.algorithm != Algorithm::PoorMansNeb {
             return None;
         }
-        Self::from_energies(
-            &output
-                .guess
-                .points
-                .iter()
-                .map(|p| p.energy)
-                .collect::<Vec<_>>(),
-        )
+        let selected = output.guess.selected_image?;
+        let energies: Vec<f64> = output.guess.points.iter().map(|p| p.energy).collect();
+        Self::from_energies(&energies, selected)
     }
 }
 
@@ -238,7 +232,7 @@ mod tests {
 
     #[test]
     fn relative_energies_use_a_and_keep_both_endpoints_and_negative_values() {
-        let profile = Profile::from_energies(&[-10.0, -9.99, -10.02]).unwrap();
+        let profile = Profile::from_energies(&[-10.0, -9.99, -10.02], 1).unwrap();
         assert_eq!(profile.points[0], [1.0, 0.0]);
         assert_eq!(profile.points[2][0], 3.0);
         assert!((profile.points[1][1] - 26.25499638).abs() < 1.0e-8);
@@ -246,23 +240,25 @@ mod tests {
     }
 
     #[test]
-    fn selected_ts_is_the_highest_interior_image_even_if_b_is_higher() {
-        let profile = Profile::from_energies(&[0.0, 1.0, 2.0, 2.0, 4.0]).unwrap();
-        assert_eq!(profile.selected, 3);
-        assert!(profile.upper > profile.points[4][1]);
+    fn plot_uses_the_generator_selection_instead_of_recomputing_the_maximum() {
+        let profile = Profile::from_energies(&[0.0, 1.0, 50.0, 2.0, 4.0], 1).unwrap();
+        assert_eq!(profile.selected, 1);
+        assert!(profile.points[2][1] > profile.points[1][1]);
     }
 
     #[test]
     fn flat_profile_has_finite_nonzero_plot_range() {
-        let profile = Profile::from_energies(&[-42.0; 5]).unwrap();
+        let profile = Profile::from_energies(&[-42.0; 5], 2).unwrap();
         assert!(profile.lower < 0.0 && profile.upper > 0.0);
         assert!(profile.points.iter().all(|p| p[1] == 0.0));
     }
 
     #[test]
-    fn incomplete_and_nonfinite_profiles_are_not_plotted() {
-        assert!(Profile::from_energies(&[]).is_none());
-        assert!(Profile::from_energies(&[0.0, 1.0]).is_none());
-        assert!(Profile::from_energies(&[0.0, f64::NAN, 1.0]).is_none());
+    fn incomplete_nonfinite_and_endpoint_selections_are_not_plotted() {
+        assert!(Profile::from_energies(&[], 0).is_none());
+        assert!(Profile::from_energies(&[0.0, 1.0], 0).is_none());
+        assert!(Profile::from_energies(&[0.0, f64::NAN, 1.0], 1).is_none());
+        assert!(Profile::from_energies(&[0.0, 1.0, 2.0], 0).is_none());
+        assert!(Profile::from_energies(&[0.0, 1.0, 2.0], 2).is_none());
     }
 }
