@@ -1,0 +1,9 @@
+Running as unit: beavyr-fix7-xtb.scope; invocation ID: b619374fc4d34b9397df4acc9091a0a7
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.39s
+     Running unittests src/main.rs (target/debug/deps/Beavyr-d939f29e04443b2b)
+
+running 1 test
+test qchem_interfaces::xtb_freq::tests::a_real_xtb_hess_run_reproduces_its_own_vibspectrum ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1888 filtered out; finished in 0.10s
+

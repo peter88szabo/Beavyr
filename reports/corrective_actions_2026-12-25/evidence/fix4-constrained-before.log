@@ -1,0 +1,25 @@
+Running as unit: beavyr-fix4-red-green-1.scope; invocation ID: 981e504fe9a743808cb062301e2c7669
+   Compiling Beavyr v0.9.0 (/home/peter/DevCode/Beavyr)
+    Finished `test` profile [optimized + debuginfo] target(s) in 4m 07s
+     Running unittests src/main.rs (target/debug/deps/Beavyr-d939f29e04443b2b)
+
+running 2 tests
+test optimizer::constrained::tests::constrained_line_search_rejects_an_uphill_full_step ... 
+thread 'optimizer::constrained::tests::constrained_line_search_rejects_an_uphill_full_step' (3077225) panicked at src/optimizer/constrained.rs:987:9:
+an uphill trial was accepted: baseline=9, result=3969.0000000000073, evaluations=[9.0, 3969.0000000000073]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test optimizer::constrained::tests::constraint_residual_prevents_false_convergence ... 
+thread 'optimizer::constrained::tests::constraint_residual_prevents_false_convergence' (3077226) panicked at src/optimizer/constrained.rs:1042:9:
+energy/gradient/step thresholds alone must not converge an unmet constraint
+FAILED
+
+failures:
+
+failures:
+    optimizer::constrained::tests::constrained_line_search_rejects_an_uphill_full_step
+    optimizer::constrained::tests::constraint_residual_prevents_false_convergence
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 1869 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--bin Beavyr`

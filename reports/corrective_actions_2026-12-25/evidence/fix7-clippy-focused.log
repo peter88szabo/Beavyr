@@ -1,0 +1,192 @@
+Running as unit: beavyr-fix7-clippy-focused.scope; invocation ID: 8aafcc707f1541b2a576f80639d8e73a
+    Checking Beavyr v0.9.0 (/home/peter/DevCode/Beavyr)
+error: empty lines after doc comment
+    --> src/molecule_builder/builder_ui.rs:1602:1
+     |
+1602 | / /// while that section is drawn.
+1603 | |
+1604 | |
+     | |_^
+...
+1615 |   pub fn add_atom_picks_required(existing_atoms: usize) -> usize {
+     |   ------------------------------ the comment documents this function
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.98.0/index.html#empty_line_after_doc_comments
+     = note: `-D clippy::empty-line-after-doc-comments` implied by `-D clippy::suspicious`
+     = help: to override `-D clippy::suspicious` add `#[allow(clippy::empty_line_after_doc_comments)]`
+     = help: if the empty lines are unintentional, remove them
+help: if the documentation should include the empty lines include them in the comment
+     |
+1603 + ///
+1604 + ///
+     |
+
+error: empty line after doc comment
+   --> src/optimizer/scan.rs:166:1
+    |
+166 | / /// post-processing methods such as xTB+Frozen-APSG, use `rigid_bond_scan` and
+167 | |
+    | |_^
+168 |   pub fn bond_distance_angstrom(molecule: &Molecule, atom_pair: [usize; 2]) -> Result<f64> {
+    |   ----------------------------- the comment documents this function
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.98.0/index.html#empty_line_after_doc_comments
+    = help: if the empty line is unintentional, remove it
+
+error: empty line after doc comment
+   --> src/optimizer/scan.rs:300:1
+    |
+300 | / /// Run a rigid angle scan using the crate's normal `Molecule::method(...)`
+301 | |
+    | |_^
+302 |   pub fn bond_angle_degrees(molecule: &Molecule, atom_triple: [usize; 3]) -> Result<f64> {
+    |   ------------------------- the comment documents this function
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.98.0/index.html#empty_line_after_doc_comments
+    = help: if the empty line is unintentional, remove it
+
+error: this looks like an `else if` but the `else` is missing
+   --> src/polarizability.rs:265:242
+    |
+265 | ...ter().map(|i|(i+1).to_string()).collect::<Vec<_>>().join(",");}if ui.button("All").clicked_once(){state.group=format!("1-{}",res...
+    |                                                                   ^
+    |
+    = note: to remove this lint, add the missing `else` or add a new line before the second `if`
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.98.0/index.html#possible_missing_else
+    = note: `-D clippy::possible-missing-else` implied by `-D clippy::suspicious`
+    = help: to override `-D clippy::suspicious` add `#[allow(clippy::possible_missing_else)]`
+
+error: this looks like an `else if` but the `else` is missing
+   --> src/polarizability.rs:271:159
+    |
+271 | ...f ui.button("Copy data").clicked_once(){ctx.copy_text(text());}if ui.button("Save CSV…").clicked_once(){if let Some(path)=rfd::F...
+    |                                                                   ^
+    |
+    = note: to remove this lint, add the missing `else` or add a new line before the second `if`
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.98.0/index.html#possible_missing_else
+
+error: this looks like an `else if` but the `else` is missing
+   --> src/reactivity.rs:254:137
+    |
+254 | ...   ui.separator();ui.label(&result.method);ui.horizontal(|ui|{if ui.button("Load as Trajectory").clicked_once(){load=true;}if ui...
+    |                                                                                                                               ^
+    |
+    = note: to remove this lint, add the missing `else` or add a new line before the second `if`
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.98.0/index.html#possible_missing_else
+
+error: empty line after doc comment
+    --> src/qchem_interfaces/xtb_freq.rs:2599:1
+     |
+2599 | / /// well as a reference -- no retyping a number one has just read.
+2600 | |
+     | |_^
+2601 |   fn symmetry_number_window(
+     |   ------------------------- the comment documents this function
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.98.0/index.html#empty_line_after_doc_comments
+     = help: if the empty line is unintentional, remove it
+
+error: empty line after doc comment
+  --> src/qchem_panel/input_generation.rs:31:5
+   |
+31 | /     /// thing Sparrow has.
+32 | |
+   | |_^
+...
+36 |       pub fn accepts_input_file(&self) -> bool {
+   |       ------------------------- the comment documents this function
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.98.0/index.html#empty_line_after_doc_comments
+   = help: if the empty line is unintentional, remove it
+help: if the documentation should include the empty line include it in the comment
+   |
+32 |     ///
+   |
+
+error: file is loaded as a module multiple times: `src/qchem_panel/../vibronic/process.rs`
+  |
+  = help: replace all but one `mod` item with `use` items
+  = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.98.0/index.html#duplicate_mod
+  = note: `-D clippy::duplicate-mod` implied by `-D clippy::suspicious`
+  = help: to override `-D clippy::suspicious` add `#[allow(clippy::duplicate_mod)]`
+
+error: empty lines after doc comment
+    --> src/molecule_builder/attach.rs:1119:5
+     |
+1119 | /     /// perpendicular, so the atom would land somewhere else.
+1120 | |  
+1121 | |     /// When the only atoms available would give a collinear frame, the row is
+1122 | |     /// left exactly as it was: a frame whose dihedral is undefined would put
+1123 | |     /// the atom somewhere else entirely once `zmat_to_xyz` picked its own
+1124 | |     /// arbitrary perpendicular.
+1125 | |  
+     | |_^
+...
+1129 |       fn geometric_bonded_neighbors_matches_covalent_radius_distance() {
+     |       -------------------------------------------------------------- the comment documents this function
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.98.0/index.html#empty_line_after_doc_comments
+     = note: `-D clippy::empty-line-after-doc-comments` implied by `-D clippy::suspicious`
+     = help: to override `-D clippy::suspicious` add `#[allow(clippy::empty_line_after_doc_comments)]`
+     = help: if the empty lines are unintentional, remove them
+help: if the documentation should include the empty lines include them in the comment
+     |
+1120 ~     ///
+1121 |     /// When the only atoms available would give a collinear frame, the row is
+ ...
+1124 |     /// arbitrary perpendicular.
+1125 ~     ///
+     |
+
+error: empty lines after doc comment
+    --> src/molecule_builder/builder_ui.rs:1602:1
+     |
+1602 | / /// while that section is drawn.
+1603 | |
+1604 | |
+     | |_^
+...
+1615 |   pub fn add_atom_picks_required(existing_atoms: usize) -> usize {
+     |   ------------------------------ the comment documents this function
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.98.0/index.html#empty_line_after_doc_comments
+     = help: if the empty lines are unintentional, remove them
+help: if the documentation should include the empty lines include them in the comment
+     |
+1603 + ///
+1604 + ///
+     |
+
+warning: struct `SymEigen3` is never constructed
+  --> src/numerics/svd3.rs:18:12
+   |
+18 | pub struct SymEigen3 {
+   |            ^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `symmetric_eigen3` is never used
+  --> src/numerics/svd3.rs:24:8
+   |
+24 | pub fn symmetric_eigen3(input: &Mat3) -> SymEigen3 {
+   |        ^^^^^^^^^^^^^^^^
+
+warning: `Beavyr` (bin "Beavyr") generated 2 warnings
+error: could not compile `Beavyr` (bin "Beavyr") due to 9 previous errors; 2 warnings emitted
+warning: build failed, waiting for other jobs to finish...
+error: call to `std::mem::drop` with a value that does not implement `Drop`. Dropping such a type only extends its contained lifetimes
+   --> src/molecule_builder/peptide_builder.rs:557:9
+    |
+557 |         drop(frame);
+    |         ^^^^^^^^^^^
+    |
+note: argument has type `{closure@src/molecule_builder/peptide_builder.rs:510:25: 510:51}`
+   --> src/molecule_builder/peptide_builder.rs:557:14
+    |
+557 |         drop(frame);
+    |              ^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.98.0/index.html#drop_non_drop
+    = note: `-D clippy::drop-non-drop` implied by `-D clippy::suspicious`
+    = help: to override `-D clippy::suspicious` add `#[allow(clippy::drop_non_drop)]`
+
+error: could not compile `Beavyr` (bin "Beavyr" test) due to 11 previous errors

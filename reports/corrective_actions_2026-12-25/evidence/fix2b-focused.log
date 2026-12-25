@@ -1,0 +1,46 @@
+Running as unit: beavyr-fix2b-focused-2949384.scope; invocation ID: a436551428b8418aabbdb962632d5750
+   Compiling Beavyr v0.9.0 (/home/peter/DevCode/Beavyr)
+    Finished `test` profile [optimized + debuginfo] target(s) in 2m 11s
+     Running unittests src/main.rs (target/debug/deps/Beavyr-197a6e268d34de83)
+
+running 37 tests
+test normalmode::bmat_smat::tests::a_gradient_that_is_pure_translation_is_refused ... ok
+test normalmode::bmat_smat::tests::the_eckart_projector_is_idempotent ... ok
+test normalmode::bmat_smat::tests::the_eckart_projector_spans_six_directions ... ok
+test normalmode::bmat_smat::tests::the_reaction_path_projector_is_idempotent_despite_a_contaminated_gradient ... ok
+test normalmode::fd_hessian::tests::recovers_the_hessian_of_a_quadratic_test_function ... ok
+test normalmode::fd_hessian::tests::rejects_a_gradient_callback_with_the_wrong_length ... ok
+test normalmode::inertia::tests::an_exactly_linear_structure_remains_linear_after_rotation ... ok
+test normalmode::inertia::tests::invalid_mass_and_coordinate_arrays_are_rejected ... ok
+test normalmode::inertia::tests::linear_and_atomic_structures_have_finite_missing_axes ... ok
+test normalmode::inertia::tests::nearly_linear_but_nonlinear_structure_keeps_its_small_principal_moment ... ok
+test normalmode::inertia::tests::rotational_constants_ignore_translation_and_rotation ... ok
+test normalmode::inertia::tests::tensor_is_centred_on_the_centre_of_mass ... ok
+test normalmode::inertia::tests::tensor_uses_negative_physical_off_diagonal_products ... ok
+test normalmode::ir_intensity::tests::ir_intensity_converts_mass_weighted_au_derivative_to_practical_units ... ok
+test normalmode::ir_intensity::tests::reduced_mass_of_a_diatomic_stretch_matches_the_wilson_decius_cross_formula ... ok
+test normalmode::jacobi_diag::tests::an_already_diagonal_matrix_is_still_sorted_as_requested ... ok
+test normalmode::jacobi_diag::tests::sorting_keeps_eigenvectors_with_their_eigenvalues ... ok
+test normalmode::linalg_shim::tests::eigh_reconstructs_the_matrix_from_its_decomposition ... ok
+test normalmode::linalg_shim::tests::eigh_recovers_a_known_spectrum ... ok
+test normalmode::linalg_shim::tests::matmul_matches_a_hand_computed_product ... ok
+test normalmode::linalg_shim::tests::transpose_swaps_indices ... ok
+test normalmode::symmetry_numbers::tests::an_unknown_symbol_is_none_rather_than_a_guess ... ok
+test normalmode::symmetry_numbers::tests::c8_is_present ... ok
+test normalmode::symmetry_numbers::tests::linear_groups_are_accepted_spelled_either_way ... ok
+test normalmode::symmetry_numbers::tests::no_symbol_is_listed_twice ... ok
+test normalmode::symmetry_numbers::tests::the_c_families_agree_at_each_order ... ok
+test normalmode::symmetry_numbers::tests::the_columns_align_despite_the_infinity_sign ... ok
+test normalmode::symmetry_numbers::tests::the_corrected_entries_are_the_proper_rotation_counts ... ok
+test normalmode::symmetry_numbers::tests::the_d_families_agree_at_each_order ... ok
+test normalmode::symmetry_numbers::tests::the_familiar_molecules_come_out_right ... ok
+test normalmode::symmetry_numbers::tests::the_printed_table_lists_every_group_with_its_value ... ok
+test normalmode::thermofuncs::rule_width_tests::rules_span_their_tables ... ok
+test normalmode::thermofuncs::rule_width_tests::the_printed_symmetry_number_is_the_one_used ... ok
+test normalmode::thermofuncs::tests::atomic_linear_and_nonlinear_rotors_have_the_right_degrees_of_freedom ... ok
+test normalmode::thermofuncs::tests::nearly_linear_nonlinear_thermochemistry_keeps_three_rotational_dof ... ok
+test normalmode::thermofuncs::tests::print_thermo_and_format_thermo_agree ... ok
+test normalmode::thermofuncs::tests::zero_point_energy_matches_xtbs_own_value_for_h2o2 ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 1813 filtered out; finished in 0.00s
+

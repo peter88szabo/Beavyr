@@ -1,0 +1,89 @@
+BEAVYR CORRECTIVE-ACTION REPORT INDEX
+=====================================
+Repository: /home/peter/DevCode/Beavyr
+Report date: 2026-12-25
+
+Reporting correction
+--------------------
+The earlier work was committed and pushed, but its problem/cause/fix/verification
+records were left in session notes and target/ instead of reports/. That was a
+process failure. These reports are therefore explicitly retrospective. From the
+current ordered fix series onward, each issue must have its completed report in
+this directory BEFORE the corresponding commit is created.
+
+Each issue report records: Problem; Cause; Correction; Resolution and verification;
+Commit; Evidence; and Remaining limitations. A passing test suite is not treated as
+proof that every scientific use case is correct.
+
+Completed assessment and earlier work
+-------------------------------------
+01_assessment.txt
+  Whole-repository assessment at baseline f12c339: modernity, maintainability,
+  computational-chemistry value, strengths, and limitations.
+
+02_qc_method_dispatch.txt
+  RESOLVED in 6090588c718f56aa558dfc04a0600fb62a98a005.
+
+03_qc_dispatch_pyscf_validation.txt
+  RESOLVED in f6a11a9ec714fe42a24e31178ab9ef818b66eeba.
+
+04_rotational_inertia_thermochemistry.txt
+  RESOLVED in 1ad7dd8f6580577de6700b0b84b42ce7e94da142; near-linear follow-up
+  is documented separately in report 06.
+
+05_rank_deficient_svd_kabsch.txt
+  RESOLVED in 1ad7dd8f6580577de6700b0b84b42ce7e94da142.
+
+06_near_linear_rotational_dof.txt
+  RESOLVED in c9e23cf7a5eb611b17db91730dcf77cacdf2562c.
+
+07_readme_feature_tour.txt
+  RESOLVED in 07da1d73f89ede5783cbb23c66a9dd724fbfd007,
+  eec68813a6550ce52d33841f49639e883ad57e14, and
+  ee0a1df1b0b803eea53d842c3dca079ba30cc388.
+
+08_external_process_status.txt
+09_molden_parser_validation.txt
+10_jacobi_eigensolver_validation.txt
+  RESOLVED in 790f913648e9656bbe05a07c89b73e3103ab9e86.
+
+11_constrained_optimizer.txt
+12_rda_neb_safeguards.txt
+13_ts_convergence.txt
+14_conformer_ensemble_safeguards.txt
+  RESOLVED within the scoped work in
+  d83133939c5c37f0ee3f53117ec363832846815b. Report 14 also identifies the
+  separate headless-population issue that remains in the current series.
+
+15_qc_boundary_f64.txt
+  RESOLVED within the requested boundary scope in
+  7e20a3248728d126a89751a34dd55e211d04ec86.
+
+16_license_and_ignore_metadata.txt
+  RESOLVED according to the user's explicit decisions in
+  0858ddf72812a03a111504deaeb6e7dedf507f9d.
+
+17_final_verification_and_debt.txt
+  Verification completed without a source commit. Formatting and strict-Clippy
+  debt remain OPEN and are not represented as fixed.
+
+Current ordered series (called fixes 1, 2, 3, and 4 in the latest request)
+-------------------------------------------------------------------------
+18_input_validation_fail_closed.txt       IN PROGRESS; report pending completion.
+19_capability_metadata.txt                PENDING; report pending implementation.
+20_conformer_population_reporting.txt     PENDING; report pending implementation.
+21_spectrum_conventions.txt               PENDING; report pending implementation.
+
+No status above marked PENDING or IN PROGRESS may be read as resolved. The index
+and the corresponding issue report will be updated before each numbered commit.
+
+Evidence and resource controls
+------------------------------
+Final logs copied from target/ are under evidence/. Current-run logs will be added
+only after their final result is known. Builds/tests used at most four CPU cores,
+CARGO_BUILD_JOBS=4, taskset CPUs 0-3, CPUQuota=400%, MemoryMax=12000000000 bytes,
+and one test thread. External-engine checks used one core/thread. Intentional
+Behemoth jobs were not stopped or modified.
+
+The unrelated modified file coninue_codex_2026_12_23.txt is not part of these
+reports or any staged corrective-action change.

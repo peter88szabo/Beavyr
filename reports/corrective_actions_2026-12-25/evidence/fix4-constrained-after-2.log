@@ -1,0 +1,13 @@
+Running as unit: beavyr-fix4-constrained-2.scope; invocation ID: c3afefe943aa480f9d096dd204a6c3f0
+   Compiling Beavyr v0.9.0 (/home/peter/DevCode/Beavyr)
+    Finished `test` profile [optimized + debuginfo] target(s) in 3m 02s
+     Running unittests src/main.rs (target/debug/deps/Beavyr-d939f29e04443b2b)
+
+running 4 tests
+test optimizer::constrained::tests::constrained_line_search_rejects_an_uphill_full_step ... ok
+test optimizer::constrained::tests::constraint_residual_prevents_false_convergence ... ok
+test optimizer::constrained::tests::divergent_constrained_fits_never_reach_the_objective ... ok
+test optimizer::constrained::tests::exhausted_constrained_line_search_keeps_the_last_accepted_geometry ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 1869 filtered out; finished in 0.00s
+

@@ -1,0 +1,57 @@
+Running as unit: beavyr-fix3-nonincremental-3033163.scope; invocation ID: 628635fc0f3441c28e009c93f69be514
+   Compiling Beavyr v0.9.0 (/home/peter/DevCode/Beavyr)
+    Finished `test` profile [optimized + debuginfo] target(s) in 4m 48s
+     Running unittests src/main.rs (target/debug/deps/Beavyr-d939f29e04443b2b)
+
+running 7 tests
+test normalmode::jacobi_diag::tests::an_already_diagonal_matrix_is_still_sorted_as_requested ... ok
+test normalmode::jacobi_diag::tests::combined_off_diagonal_norm_controls_convergence ... ok
+test normalmode::jacobi_diag::tests::iteration_exhaustion_is_an_error_and_still_checks_residuals ... ok
+test normalmode::jacobi_diag::tests::non_finite_input_is_rejected ... ok
+test normalmode::jacobi_diag::tests::quality_checks_reject_bad_residuals_and_orthogonality ... ok
+test normalmode::jacobi_diag::tests::small_matrices_are_solved_and_validated_at_their_own_scale ... ok
+test normalmode::jacobi_diag::tests::sorting_keeps_eigenvectors_with_their_eigenvalues ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 1862 filtered out; finished in 0.00s
+
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.67s
+     Running unittests src/main.rs (target/debug/deps/Beavyr-d939f29e04443b2b)
+
+running 34 tests
+test cli::tests::the_molden_input_spelling_is_recognised ... ok
+test molecule_builder::attach::tests::the_first_two_rows_use_moldens_special_cases ... ok
+test molecule_builder::builder_ui::fragment_geometry_tests::ch3_fragment_is_tetrahedral_at_moldens_bond_length ... ok
+test molecule_builder::builder_ui::fragment_geometry_tests::newly_added_molden_fragments_parse_and_splice ... ok
+test orbitals::basis::tests::component_norms_reproduce_moldens_pnorm ... ok
+test orbitals::cart2sph::tests::every_molden_slot_maps_to_a_distinct_column ... ok
+test orbitals::cart2sph::tests::molden_cartesian_slots_map_onto_generator_columns ... ok
+test orbitals::cart2sph::tests::molden_spherical_slots_follow_zero_plus_minus ... ok
+test orbitals::evaluate::molden_p_order_tests::spherical_p_slots_are_x_y_z ... ok
+test orbitals::molden::behemoth_fixture_tests::behemoths_canonical_orbitals_parse ... ok
+test orbitals::molden::conventions::native_exports::actual_orca_and_anonymous_xtb_exports_have_normalized_orbitals ... ok
+test orbitals::molden::conventions::tests::primitive_embedded_and_standard_files_give_same_orbitals ... ok
+test orbitals::molden::tests::a_coefficient_index_beyond_the_basis_is_an_error ... ok
+test orbitals::molden::tests::a_missing_mo_coefficient_is_not_silently_filled_with_zero ... ok
+test orbitals::molden::tests::a_missing_mo_section_is_an_error ... ok
+test orbitals::molden::tests::an_explicit_zero_coefficient_is_complete_data ... ok
+test orbitals::molden::tests::bohr_coordinates_are_converted_but_angstrom_are_not ... ok
+test orbitals::molden::tests::closed_shell_file_has_one_orbital_set ... ok
+test orbitals::molden::tests::consecutive_energy_records_do_not_require_symmetry_labels ... ok
+test orbitals::molden::tests::duplicate_and_malformed_mo_coefficients_are_rejected ... ok
+test orbitals::molden::tests::duplicate_spin_and_occupation_metadata_are_rejected ... ok
+test orbitals::molden::tests::fortran_d_exponents_are_accepted ... ok
+test orbitals::molden::tests::homo_is_found_per_spin_set ... ok
+test orbitals::molden::tests::malformed_or_singular_gto_sections_are_rejected ... ok
+test orbitals::molden::tests::missing_standard_mo_metadata_is_rejected ... ok
+test orbitals::molden::tests::non_finite_molden_numbers_are_rejected ... ok
+test orbitals::molden::tests::open_shell_file_has_separate_alpha_and_beta_sets ... ok
+test orbitals::molden::tests::pure_function_flags_are_picked_up ... ok
+test orbitals::molden::tests::the_gto_scale_is_applied_before_normalization_and_convention_checks ... ok
+test orbitals::surface_cleanup_tests::matching_new_molden_geometry_keeps_its_orbitals ... ok
+test qchem_interfaces::orca_run::tests::the_molden_converter_is_called_the_one_way_that_works ... ok
+test qchem_panel::run::wavefunction_completion_tests::xtb_and_behemoth_request_their_native_molden_flag ... ok
+test reactivity::tests::behemoth_molden_matches_independent_pyscf_populations_and_spatial_values ... ok
+test reactivity::tests::real_behemoth_molden_frontiers_have_unit_mulliken_sums ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 1835 filtered out; finished in 0.04s
+
