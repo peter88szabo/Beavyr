@@ -2,7 +2,7 @@
 
 **Status:** **RESOLVED within the requested main-viewer interaction scope**.
 
-**Commit:** Source hash to be recorded by the Markdown-only follow-up after the source push.
+**Commit:** `db2d6440467b97656fe49d229275e7fd189b11a6` (source, report, and evidence; pushed to `origin/master`).
 
 *Report date: 2026-12-25.*
 
@@ -61,4 +61,4 @@ The focused and complete final logs are linked above and stored under [`evidence
 
 ## Commit
 
-This report is committed with the source and final evidence before the source hash exists. The resulting pushed source hash is inserted here and in [`00_INDEX.md`](00_INDEX.md) by a Markdown-only follow-up commit.
+Source commit: `db2d6440467b97656fe49d229275e7fd189b11a6` (`Show structures for selected scan plot points`). It was pushed to `origin/master`; local HEAD, the tracking ref, and `git ls-remote origin refs/heads/master` all matched after the push. This Markdown-only follow-up records the resulting hash in this report and [`00_INDEX.md`](00_INDEX.md).

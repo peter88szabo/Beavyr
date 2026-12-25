@@ -55,7 +55,7 @@ No status marked **PENDING** or **IN PROGRESS** may be read as resolved. The ind
 
 ## Follow-up scan UI improvement
 
-- [22 — Scan-plot point-to-structure selection](22_scan_plot_structure_loading.md): **RESOLVED within the requested main-viewer interaction scope**. Clicking a plot point now loads its exact stored structure. Final suite: **1,924 passed, 0 failed, 63 ignored** out of **1,987 tests**. Source hash to be recorded by the Markdown-only follow-up.
+- [22 — Scan-plot point-to-structure selection](22_scan_plot_structure_loading.md): **RESOLVED within the requested main-viewer interaction scope** in `db2d6440467b97656fe49d229275e7fd189b11a6`. Clicking a plot point now loads its exact stored structure. Final suite: **1,924 passed, 0 failed, 63 ignored** out of **1,987 tests**.
 
 ## Evidence and resource controls
 
