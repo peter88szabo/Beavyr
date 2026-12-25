@@ -1,0 +1,6 @@
+Baseline cargo fmt --check: exit 1, hunks=1455
+ lines=25790
+Final cargo fmt --check: exit 1, hunks=1452
+ lines=25765
+git diff --check: exit 0
+Evidence cmp checks: all five copied logs match byte-for-byte

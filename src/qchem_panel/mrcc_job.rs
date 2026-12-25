@@ -1,9 +1,6 @@
 //! MRCC execution uses the selected dmrcc directly in its own MINP directory.
 use super::*;
-use crate::qchem_interfaces::mrcc;
-#[path = "../vibronic/process.rs"]
-#[allow(dead_code)]
-mod process;
+use crate::qchem_interfaces::{mrcc, process};
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     method: QcMethod,

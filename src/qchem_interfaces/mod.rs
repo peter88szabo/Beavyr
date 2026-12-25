@@ -24,6 +24,7 @@ pub(crate) mod so3lr;
 pub(crate) mod so3lr_run;
 pub(crate) mod so3lr_worker;
 pub mod program;
+pub(crate) mod process;
 pub mod python_env;
 pub mod xtb_freq;
 pub mod valence;

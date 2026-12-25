@@ -1592,21 +1592,6 @@ pub fn configure_builder_gizmos(mut cfg_store: ResMut<GizmoConfigStore>) {
 }
 
 
-/// Whether a click should clear the Z-matrix table's selection.
-///
-/// Clicking the panel away from the grid deselects, which is what makes the
-/// table feel like a list. A click in the 3D view must NOT: that click is
-/// itself a selection (`handle_viewport_click`), and clearing here would undo
-/// it in the same frame -- which is why picking an atom stopped working as
-/// soon as the Z-matrix section was open, since the grid rect only exists
-/// while that section is drawn.
-
-
-/// Select an atom, or clear the selection with `None`.
-///
-/// The symbol is cached alongside the index because the remove-atom popup and
-/// the edit rows want to name the atom without re-deriving it, and because an
-/// out-of-range index is rejected here rather than at every use site.
 /// How many references the new atom needs: a bond length always, an angle as
 /// soon as there are two atoms to measure it from, a dihedral from three.
 ///
@@ -1985,6 +1970,11 @@ fn target_placement(
     state.placed_atom_count = mol.atoms.len();
 }
 
+/// Select an atom, or clear the selection with `None`.
+///
+/// The symbol is cached alongside the index because the remove-atom popup and
+/// the edit rows want to name the atom without re-deriving it, and because an
+/// out-of-range index is rejected here rather than at every use site.
 pub fn set_selected_atom(
     zmat_state: &mut ZMatrixBuilderState,
     atoms: &[String],

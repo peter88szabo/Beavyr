@@ -9,18 +9,23 @@
 
 use super::mat3::{matmul, transpose, zeros, Mat3};
 
+// Production currently uses Svd3 directly. Retain the symmetric eigensolver
+// and its analytical tests as an independent numerical reference; these two
+// targeted allowances avoid hiding any other dead code in this module.
 /// Eigendecomposition of a real symmetric 3x3 matrix.
 ///
 /// Returns eigenvalues in descending order together with the matching
 /// eigenvectors as the *columns* of `vectors`. The input is assumed
 /// symmetric; only its lower/upper agreement matters, not which half is
 /// read, since a Jacobi sweep touches both.
+#[allow(dead_code)]
 pub struct SymEigen3 {
     pub values: [f64; 3],
     pub vectors: Mat3,
 }
 
 /// Jacobi eigenvalue iteration for a symmetric 3x3 matrix.
+#[allow(dead_code)]
 pub fn symmetric_eigen3(input: &Mat3) -> SymEigen3 {
     // Work on a mutable copy; `v` accumulates the rotations.
     let mut a = *input;

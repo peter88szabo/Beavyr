@@ -2842,7 +2842,6 @@ fn frequency_panel_body(
 ///
 /// Clicking a group sets the symmetry number, so the table is a chooser as
 /// well as a reference -- no retyping a number one has just read.
-
 fn symmetry_number_window(
     ctx: &egui::Context,
     open: &mut bool,

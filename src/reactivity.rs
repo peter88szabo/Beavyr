@@ -251,7 +251,16 @@ fn ui(
             });
             if let Some(run)=&state.running{ui.add(egui::ProgressBar::new(run.progress.load(Ordering::Relaxed)as f32/run.total.max(1)as f32).text(format!("{} / {}",run.progress.load(Ordering::Relaxed),run.total)));if ui.button("Cancel").clicked_once(){run.control.cancel();}}
             if let Some(result)=state.results.clone(){
-                ui.separator();ui.label(&result.method);ui.horizontal(|ui|{if ui.button("Load as Trajectory").clicked_once(){load=true;}if ui.button("Plot atom / group…").clicked_once(){state.plot_open=true;}});
+                ui.separator();
+                ui.label(&result.method);
+                ui.horizontal(|ui| {
+                    if ui.button("Load as Trajectory").clicked_once() {
+                        load = true;
+                    }
+                    if ui.button("Plot atom / group…").clicked_once() {
+                        state.plot_open = true;
+                    }
+                });
                 egui::ComboBox::from_id_salt("reactivity_descriptor").selected_text(state.descriptor.label()).show_ui(ui,|ui|{for d in data::Descriptor::ALL{ui.selectable_value(&mut state.descriptor,d,d.label());}});
                 ui.add_enabled_ui(state.descriptor.local(),|ui|{
                     ui.horizontal(|ui|{ui.checkbox(&mut state.halos,"Show atomic halos");ui.checkbox(&mut state.labels,"Show values");ui.checkbox(&mut state.surface,"Show surface");});

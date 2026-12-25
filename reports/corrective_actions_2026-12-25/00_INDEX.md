@@ -62,6 +62,10 @@ No status marked **PENDING** or **IN PROGRESS** may be read as resolved. The ind
 - [23 — v0.9.0 release and macOS runner recovery](23_v0_9_0_release_recovery.md): **RELEASED AND VERIFIED**. The existing tag was preserved, all four installers were published and checked, and the DMG contains `x86_64` and `arm64`. No source-code commit was required.
 - [24 — Safe release resume and future-tag publication](24_release_resume_automation.md): **IMPLEMENTED AND VERIFIED LOCALLY; NOT COMMITTED OR PUSHED**. Adds identified exact-tag recovery, paginated run selection, immutable release provenance, and an explicit 12-file publish manifest. All 32 checks and `actionlint` passed; historical `v0.9.0` correctly requires manual confirmation because its recorded target is `master`.
 
+## Maintenance follow-up
+
+- [25 — Shared process module and focused Clippy cleanup](25_shared_process_and_focused_clippy.md): **RESOLVED within the requested maintenance scope; verification complete; source commit pending**. Consolidates process execution and clears the focused Clippy findings. Targeted tests: **16/16 passed**; full suite: **1,924 passed, 0 failed, 63 ignored** out of **1,987**. Global formatting and strict-Clippy style debt remain open.
+
 ## Evidence and resource controls
 
 Final logs copied from `target/` are under [`evidence/`](evidence/). Current-run logs will be added only after their final result is known. Raw evidence is preserved byte-for-byte; it is not rewritten to satisfy whitespace checks.

@@ -1113,18 +1113,6 @@ mod tests {
         assert_eq!(host_bonded_neighbors(&zmat, &coords, 0, &[1]), vec![2]);
     }
 
-    /// A row anchored to the atom that is about to move must be re-pointed at
-    /// something stable, and must not be left in a frame whose dihedral is
-    /// undefined -- `zmat_to_xyz` resolves those with an arbitrary
-    /// perpendicular, so the atom would land somewhere else.
- 
-    /// When the only atoms available would give a collinear frame, the row is
-    /// left exactly as it was: a frame whose dihedral is undefined would put
-    /// the atom somewhere else entirely once `zmat_to_xyz` picked its own
-    /// arbitrary perpendicular.
- 
-    /// Rows that never referenced the moving atom are left completely alone.
- 
     #[test]
     fn geometric_bonded_neighbors_matches_covalent_radius_distance() {
         let center = Vec3::ZERO;

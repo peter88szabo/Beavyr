@@ -32,7 +32,7 @@ mod harmonic_tests;
 mod thermal_spectrum;
 
 mod orca_esd;
-mod process;
+pub(crate) use crate::qchem_interfaces::process;
 mod spectral_controls;
 mod spectral_job;
 

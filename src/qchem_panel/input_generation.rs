@@ -29,7 +29,7 @@ impl QcPanelState {
     /// program's scaffolding rather than Sparrow's input format. Offering that
     /// scaffolding as "the input" would invite editing something that is not a
     /// thing Sparrow has.
-
+    ///
     /// Whether this program has a native input format a user can edit.
     /// This is independent of the selected job, so a stale advanced-mode
     /// draft can be explained and cleared after switching to a multi-input job.

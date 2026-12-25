@@ -262,13 +262,43 @@ fn ui(
         if let Some(result) = state.results.clone() {
             let mut open = true;
             let window=egui::Window::new("Atomic polarizability plot").open(&mut open).resizable(true).default_size([740.,520.]).show(ctx,|ui|{
-            ui.horizontal(|ui|{ui.label("Atoms");ui.text_edit_singleline(&mut state.group);if ui.button("Use selected atoms").clicked_once(){state.group=builder.selection.atoms.iter().map(|i|(i+1).to_string()).collect::<Vec<_>>().join(",");}if ui.button("All").clicked_once(){state.group=format!("1-{}",result.frames[0].atoms.len());}});
+            ui.horizontal(|ui| {
+                ui.label("Atoms");
+                ui.text_edit_singleline(&mut state.group);
+                if ui.button("Use selected atoms").clicked_once() {
+                    state.group = builder
+                        .selection
+                        .atoms
+                        .iter()
+                        .map(|i| (i + 1).to_string())
+                        .collect::<Vec<_>>()
+                        .join(",");
+                }
+                if ui.button("All").clicked_once() {
+                    state.group = format!("1-{}", result.frames[0].atoms.len());
+                }
+            });
             ui.horizontal_wrapped(|ui|{for axis in[data::Axis::Frame,data::Axis::Time,data::Axis::Distance,data::Axis::Angle,data::Axis::Dihedral]{ui.selectable_value(&mut state.axis,axis,axis.label());}ui.add_space(20.);ui.selectable_value(&mut state.angstrom,true,"Å³");ui.selectable_value(&mut state.angstrom,false,"bohr³");});
             if state.axis==data::Axis::Time{ui.horizontal(|ui|{ui.label("Time per sampled frame (fs)");ui.add(egui::DragValue::new(&mut state.dt).range(0.000001..=1e12));ui.label("First time (fs)");ui.add(egui::DragValue::new(&mut state.origin));});}
             if state.axis.count()>0{ui.horizontal(|ui|{ui.label("Coordinate atoms");for a in state.atoms.iter_mut().take(state.axis.count()){ui.add(egui::DragValue::new(a).range(1..=result.frames[0].atoms.len()));}if ui.button("Use scan coordinate").clicked_once(){use crate::qchem_interfaces::job::scan::Coordinate;let scan=&qc.config.scan;state.axis=match scan.coordinate{Coordinate::Bond=>data::Axis::Distance,Coordinate::Angle=>data::Axis::Angle,Coordinate::Dihedral=>data::Axis::Dihedral};match crate::qchem_interfaces::job::scan::atom_indices(&scan.atoms,scan.coordinate.count(),&result.frames[0].atoms){Ok(indices)=>{for (a,i) in state.atoms.iter_mut().zip(indices){*a=i+1;}},Err(e)=>state.error=Some(e)}}});}
             let group=match data::atom_list(&state.group,result.frames[0].atoms.len()){Ok(g)=>g,Err(e)=>{ui.label(e);return;}};
             let points:Vec<_>=result.frames.iter().enumerate().map(|(i,f)|{let x=state.axis.value(f,i,&state.atoms,state.dt,state.origin)?;let y=group.iter().map(|&j|result.values[i].alpha[j]).sum::<f64>()*state.factor();Some((x,y))}).collect();
-            ui.horizontal(|ui|{let text=||csv(&result,&points,&group,state.axis,state.unit());if ui.button("Copy data").clicked_once(){ctx.copy_text(text());}if ui.button("Save CSV…").clicked_once(){if let Some(path)=rfd::FileDialog::new().set_file_name("atomic-polarizability.csv").save_file(){if let Err(e)=std::fs::write(path,text()){state.error=Some(e.to_string());}}}});
+            ui.horizontal(|ui| {
+                let text = || csv(&result, &points, &group, state.axis, state.unit());
+                if ui.button("Copy data").clicked_once() {
+                    ctx.copy_text(text());
+                }
+                if ui.button("Save CSV…").clicked_once() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_file_name("atomic-polarizability.csv")
+                        .save_file()
+                    {
+                        if let Err(e) = std::fs::write(path, text()) {
+                            state.error = Some(e.to_string());
+                        }
+                    }
+                }
+            });
             let matches=result.frames.len()==traj.frames.len()&&result.frames.iter().zip(&traj.frames).all(|(a,b)|crate::trajectory_wavefunctions::job::geometry_matches(a,b));
             if !matches{ui.label("Load the matching wavefunction trajectory to select frames from this plot.");}
             if let Some(i)=plot::draw(ui,&points,if matches{Some(traj.current_frame)}else{None},state.axis.label(),state.unit()){

@@ -159,12 +159,9 @@ where
     })
 }
 
-/// Run a rigid bond scan using the crate's normal `Molecule::method(...)`
-/// dispatch.
+/// Return the distance between two one-based atom indices in Angstrom.
 ///
-/// This is the convenience entry point for ordinary method scans.  For
-/// post-processing methods such as xTB+Frozen-APSG, use `rigid_bond_scan` and
-
+/// Zero and out-of-range indices are rejected.
 pub fn bond_distance_angstrom(molecule: &Molecule, atom_pair: [usize; 2]) -> Result<f64> {
     if atom_pair[0] == 0 || atom_pair[1] == 0 {
         bail!("atom_pair uses one-based atom numbers; zero is invalid");
@@ -297,8 +294,9 @@ where
     })
 }
 
-/// Run a rigid angle scan using the crate's normal `Molecule::method(...)`
-
+/// Return the angle A-B-C in degrees for three one-based atom indices.
+///
+/// B is the vertex. Coincident vertices or outer atoms are rejected.
 pub fn bond_angle_degrees(molecule: &Molecule, atom_triple: [usize; 3]) -> Result<f64> {
     validate_atom_triple(molecule, atom_triple)?;
     let a = atom_triple[0] - 1;

@@ -1,0 +1,17 @@
+Scope command line contains environment variable, which is not expanded by default for now, but will be expanded by default in the future. Use --expand-environment=yes/no to explicitly control it as needed.
+Running as unit: beavyr-maintenance-report-validation.scope; invocation ID: 12b2006d23cd42f0af091b70114b21a2
+checked 137 local links across 26 Markdown files
+txt reports: []
+all local links resolve
+## Problem
+## Cause
+## Correction
+## Resolution and verification
+## Evidence
+## Remaining limitations
+## Commit
+Running as unit: beavyr-maintenance-report-validation-2.scope; invocation ID: f188a688139c42798ead1395dbfb821e
+Final link recheck
+checked 138 local links across 26 Markdown files
+txt reports: []
+all local links resolve

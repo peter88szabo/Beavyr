@@ -554,7 +554,6 @@ mod tests {
             pressed: false,
             modifiers: Default::default(),
         }]);
-        drop(frame);
         assert!(!mol.atoms.is_empty(), "Insert must place the peptide: {:?}", zmat.peptide.error);
         assert!(changes.iter().any(|c| c.happened()));
     }
