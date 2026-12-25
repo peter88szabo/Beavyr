@@ -2,7 +2,7 @@
 
 **Status:** **RESOLVED within the requested labeling, analytical-reference, and fail-closed visualization scope**.
 
-**Commit:** Source hash to be recorded by the Markdown-only follow-up after the source push.
+**Commit:** `ec9ed896ef8d4991552cc8bf17aff084684bd3fa` (source, report, and evidence; pushed to `origin/master`).
 
 *Report date: 2026-12-25.*
 
@@ -88,4 +88,4 @@ The two final logs are linked above and stored under [`evidence/`](evidence/). B
 
 ## Commit
 
-This report is committed with the source and final evidence before the source hash exists. The resulting pushed source hash is inserted here and in [`00_INDEX.md`](00_INDEX.md) by a Markdown-only follow-up commit.
+Source commit: `ec9ed896ef8d4991552cc8bf17aff084684bd3fa` (`Clarify spectrum density and axis conventions`). It was pushed to `origin/master`; local HEAD, the tracking ref, and `git ls-remote origin refs/heads/master` all matched after the push. This Markdown-only follow-up records the resulting hash in this report and [`00_INDEX.md`](00_INDEX.md).
