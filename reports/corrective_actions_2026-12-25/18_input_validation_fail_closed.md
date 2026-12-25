@@ -2,7 +2,7 @@
 
 **Status:** **RESOLVED within the requested input/handoff scope**.
 
-**Commit:** source-commit hash pending; this report is included before that commit and the hash will be inserted in a Markdown-only follow-up.
+**Commit:** `87c134ba92f79369df76bc20c9d01f935e1aeacc` (source, report, and evidence; pushed to `origin/master`).
 
 *Report date: 2026-12-25.*
 
@@ -69,4 +69,4 @@ Additional native Psi4 logs are preserved as [converged OptKing log](evidence/fi
 
 ## Commit
 
-Pending at report creation. The resulting source-commit hash and push verification will be inserted in a Markdown-only follow-up so this report remains available before the source commit as requested.
+Source commit: `87c134ba92f79369df76bc20c9d01f935e1aeacc` (`Fail closed on invalid QC inputs and results`). It was pushed to `origin/master`; local HEAD, the tracking ref, and `git ls-remote origin refs/heads/master` all matched after the push. This Markdown-only follow-up records the resulting hash.
