@@ -194,3 +194,51 @@ fn scan_results_window_loads_selection_and_trajectory_and_reopens() {
     f.click("Open scan results");
     assert!(is_open(&f.ctx, &f.task));
 }
+
+#[test]
+fn clicking_a_scan_plot_point_loads_its_exact_structure() {
+    let mut task = QcRunTask::default();
+    task.last = Some(output());
+    let mut f = Fixture {
+        ctx: Default::default(),
+        task,
+        mol: Molecule::from_xyz("1\noriginal\nHe 0 0 0\n"),
+        traj: Default::default(),
+        actions: Default::default(),
+        copied: None,
+    };
+
+    f.frame(vec![]);
+    let displayed = f.frame(vec![]);
+    let points: Vec<_> = displayed
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Circle(c) if (c.radius - 2.5).abs() < 0.01 => Some(c.center),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(points.len(), 3, "expected one circle per scan point");
+    let point = points[2];
+    for pressed in [true, false] {
+        f.frame(vec![
+            egui::Event::PointerMoved(point),
+            egui::Event::PointerButton {
+                pos: point,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+    }
+
+    assert!(f.actions.loaded, "the plot click must load the structure");
+    assert_eq!(state(&f.ctx).selected, 2);
+    assert_eq!(f.mol.atoms, vec!["H", "H"]);
+    assert_eq!(f.mol.pos.len(), 2);
+    assert!(f.mol.pos[0].x.abs() < 1e-6);
+    assert!((f.mol.pos[1].x - 1.2).abs() < 1e-6);
+    assert_eq!(f.traj.frames.len(), 1);
+    assert!((f.traj.frames[0].pos[1].x - 1.2).abs() < 1e-6);
+    assert!(!f.traj.playing);
+}

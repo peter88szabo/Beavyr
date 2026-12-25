@@ -53,6 +53,10 @@ These are called fixes 1, 2, 3, and 4 in the latest request.
 
 No status marked **PENDING** or **IN PROGRESS** may be read as resolved. The index and corresponding Markdown report will be updated before each numbered commit.
 
+## Follow-up scan UI improvement
+
+- [22 — Scan-plot point-to-structure selection](22_scan_plot_structure_loading.md): **RESOLVED within the requested main-viewer interaction scope**. Clicking a plot point now loads its exact stored structure. Final suite: **1,924 passed, 0 failed, 63 ignored** out of **1,987 tests**. Source hash to be recorded by the Markdown-only follow-up.
+
 ## Evidence and resource controls
 
 Final logs copied from `target/` are under [`evidence/`](evidence/). Current-run logs will be added only after their final result is known. Raw evidence is preserved byte-for-byte; it is not rewritten to satisfy whitespace checks.

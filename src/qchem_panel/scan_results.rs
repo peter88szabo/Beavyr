@@ -337,8 +337,10 @@ pub(crate) fn window(
                 .show(ctx, |ui| {
                     crate::ui_style::modern(ui);
                     s.view.controls(ui);
+                    ui.weak("Click a point to show its stored structure in the main viewer.");
                     if let Some(index) = plot::draw(ui, &report, s.selected, s.view) {
                         s.selected = index;
+                        actions.loaded |= load(&report, std::iter::once(index), mol, traj);
                     }
                 })
             {
