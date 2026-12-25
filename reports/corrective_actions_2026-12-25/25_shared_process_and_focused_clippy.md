@@ -2,6 +2,8 @@
 
 **Status:** **RESOLVED within the requested maintenance scope; verification complete**.
 
+**Commit:** `5e575fd64bedeba713f6d305e4754ff9c655bc50` (source, report, and evidence; pushed to `origin/master`).
+
 **Baseline:** `8ce3655f783be30d2a48bc1a5102b4850b7090de`
 
 *Report date: 2026-12-25.*
@@ -77,4 +79,4 @@ All five copied log files matched their final run files byte-for-byte.
 
 ## Commit
 
-**Source commit pending at the time of this report.** The baseline was `8ce3655f783be30d2a48bc1a5102b4850b7090de`. The resulting hash and push verification will be recorded in a Markdown follow-up in this report and `00_INDEX.md`.
+Source commit: `5e575fd64bedeba713f6d305e4754ff9c655bc50` (`Share process runner and clean focused Clippy findings`). It was pushed to `origin/master`; at push verification, local HEAD, `origin/master`, and `git ls-remote origin refs/heads/master` all matched that hash. This Markdown-only follow-up records the resulting hash in this report and [`00_INDEX.md`](00_INDEX.md).

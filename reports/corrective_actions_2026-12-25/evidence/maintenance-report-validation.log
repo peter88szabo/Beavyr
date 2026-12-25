@@ -15,3 +15,11 @@ Final link recheck
 checked 138 local links across 26 Markdown files
 txt reports: []
 all local links resolve
+Running as unit: beavyr-maintenance-followup-validation.scope; invocation ID: f364d85775224763a1bfbb31eece0942
+Source-hash follow-up validation
+checked 139 local links across 26 Markdown files
+txt reports: []
+all local links resolve
+ M reports/corrective_actions_2026-12-25/00_INDEX.md
+ M reports/corrective_actions_2026-12-25/25_shared_process_and_focused_clippy.md
+ M reports/corrective_actions_2026-12-25/evidence/maintenance-report-validation.log

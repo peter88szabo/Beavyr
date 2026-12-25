@@ -64,7 +64,7 @@ No status marked **PENDING** or **IN PROGRESS** may be read as resolved. The ind
 
 ## Maintenance follow-up
 
-- [25 — Shared process module and focused Clippy cleanup](25_shared_process_and_focused_clippy.md): **RESOLVED within the requested maintenance scope; verification complete; source commit pending**. Consolidates process execution and clears the focused Clippy findings. Targeted tests: **16/16 passed**; full suite: **1,924 passed, 0 failed, 63 ignored** out of **1,987**. Global formatting and strict-Clippy style debt remain open.
+- [25 — Shared process module and focused Clippy cleanup](25_shared_process_and_focused_clippy.md): **RESOLVED within the requested maintenance scope** in `5e575fd64bedeba713f6d305e4754ff9c655bc50`. Consolidates process execution and clears the focused Clippy findings. Targeted tests: **16/16 passed**; full suite: **1,924 passed, 0 failed, 63 ignored** out of **1,987**. Global formatting and strict-Clippy style debt remain open.
 
 ## Evidence and resource controls
 
